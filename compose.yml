@@ -2,6 +2,8 @@ services:
   sqlserver:
     container_name: ecommerce-sqlserver
     image: mcr.microsoft.com/mssql/server:2022-latest
+    # SQL Server images are amd64-only; on Apple Silicon this runs under emulation (enable Rosetta in Docker Desktop).
+    platform: linux/amd64
     ports:
       - "127.0.0.1:14333:1433"
     environment:
@@ -38,7 +40,7 @@ services:
 
   seq:
     container_name: ecommerce-seq
-    image: datalust/seq:latest
+    image: datalust/seq:2025.2
     environment:
       ACCEPT_EULA: "Y"
       SEQ_FIRSTRUN_ADMINUSERNAME: admin
@@ -52,7 +54,7 @@ services:
 
   mailpit:
     container_name: ecommerce-mailpit
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.34
     environment:
       MP_DATABASE: /data/mailpit.db
     volumes:
