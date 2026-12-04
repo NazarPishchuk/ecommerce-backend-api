@@ -1,0 +1,11 @@
+# Optional override for running the .NET services from an IDE (see README → "Run from an IDE").
+# Publishes AMQP and SMTP to 127.0.0.1 so services running on the host can reach RabbitMQ and Mailpit.
+# Usage: docker compose -f compose.yml -f compose.ide.yml up -d sqlserver rabbitmq seq mailpit
+services:
+  rabbitmq:
+    ports:
+      - "127.0.0.1:5672:5672"
+
+  mailpit:
+    ports:
+      - "127.0.0.1:1025:1025"

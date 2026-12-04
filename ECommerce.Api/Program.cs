@@ -330,8 +330,6 @@ if (builder.Environment.IsDevelopment())
 }
 
 builder.Services.AddScoped<PaymentEventHandler>();
-
-builder.Services.AddScoped<PaymentEventHandler>();
 builder.Services.AddHostedService<PaymentEventsConsumer>();
 
 var app = builder.Build();

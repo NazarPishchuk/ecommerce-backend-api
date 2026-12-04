@@ -10,11 +10,9 @@
 **/*.pfx
 **/*.pubxml
 **/id_rsa*
-docker-review.txt
 **/bin/
 **/obj/
 **/TestResults/
-ECommerce.NotificationService.ReliabilityProbe/
 *.user
 *.suo
 *.log
