@@ -183,6 +183,7 @@ The client calls the main REST API. Its application and domain layers handle req
 ```text
 ecommerce-backend-api/
 ├── compose.yml                          # 8-service local stack
+├── compose.ide.yml                      # optional override for running the services from an IDE
 ├── .env.example                         # required variables (copy to .env)
 ├── .github/workflows/main.yml           # CI: restore + build
 ├── ECommerce.Api.slnx
@@ -230,6 +231,7 @@ ecommerce-backend-api/
 
 - **Git**
 - **Docker** with **Docker Compose v2** (Docker Desktop, or Docker Engine with the Compose plugin). SQL Server for Linux needs at least 2 GB of memory available to Docker.
+- **Apple Silicon (M1–M4) Macs:** the SQL Server image is amd64-only and runs under emulation (`platform: linux/amd64` in `compose.yml`). In Docker Desktop, enable *Settings → General → Use Rosetta for x86_64/amd64 emulation on Apple Silicon*.
 - Free local ports `8080`, `8081`, `8082`, `8025`, `15672`, `5341` (all configurable in `.env`)
 - Optional, only for building outside Docker: the .NET 10 SDK
 
@@ -360,9 +362,66 @@ Rebuild after code changes with `docker compose up -d --build`.
 | `sqlserver` exits immediately | `SQLSERVER_SA_PASSWORD` does not meet SQL Server complexity rules (use the generator above) |
 | Port already allocated | Change the matching `*_PORT` variable; also update `PUBLIC_API_URL` / `PUBLIC_FAKE_PAYMENT_URL` if you change the API or provider port, because those URLs are used in emails and checkout links |
 | Services restart a few times on first start | They are waiting for SQL Server or RabbitMQ; `restart: unless-stopped` retries them |
+| `sqlserver` keeps restarting on an Apple Silicon Mac | Rosetta emulation is off — enable it in Docker Desktop (see Prerequisites) and run `docker compose up -d` again |
 | Changed a password after the first start | The SQL Server, RabbitMQ and Seq credentials are baked into their volumes on first run — use `docker compose down -v` to reinitialize |
 
 </details>
+
+<a id="run-from-an-ide"></a>
+
+### 10. Run from an IDE (optional)
+
+Docker Compose is the recommended way to run the project. To debug the .NET services in Visual Studio, Rider or VS Code, run only the infrastructure in Docker and start the services from the IDE. This requires the .NET 10 SDK.
+
+**1. Start the infrastructure.** `compose.ide.yml` additionally publishes AMQP (`5672`) and SMTP (`1025`) on `127.0.0.1`:
+
+```bash
+docker compose -f compose.yml -f compose.ide.yml up -d sqlserver rabbitmq seq mailpit
+```
+
+**2. Store the secrets with `dotnet user-secrets`.** Hosts, ports, queue names and service URLs are already in each project's `appsettings.Development.json`; only secrets are missing. Use the values from your `.env`:
+
+```bash
+SQL_PASSWORD='<SQLSERVER_SA_PASSWORD>'
+RABBIT_PASSWORD='<RABBITMQ_PASSWORD>'
+INTERNAL_KEY='<PAYMENT_INTERNAL_API_KEY>'
+WEBHOOK_SECRET='<PAYMENT_WEBHOOK_SECRET>'
+SQL="Server=localhost,14333;User Id=sa;Password=$SQL_PASSWORD;Encrypt=True;TrustServerCertificate=True"
+
+# Main API
+dotnet user-secrets set "ConnectionStrings:ECommerceDbConnectionString" "$SQL;Database=ECommerceDb" --project ECommerce.Api
+dotnet user-secrets set "RabbitMq:Password" "$RABBIT_PASSWORD"                                   --project ECommerce.Api
+dotnet user-secrets set "Jwt:Key" '<JWT_KEY>'                                                     --project ECommerce.Api
+dotnet user-secrets set "SeedAdmin:Email" '<SEED_ADMIN_EMAIL>'                                    --project ECommerce.Api
+dotnet user-secrets set "SeedAdmin:Password" '<SEED_ADMIN_PASSWORD>'                              --project ECommerce.Api
+dotnet user-secrets set "PaymentService:InternalApiKey" "$INTERNAL_KEY"                           --project ECommerce.Api
+
+# PaymentService
+dotnet user-secrets set "ConnectionStrings:PaymentDbConnectionString" "$SQL;Database=PaymentDb"   --project ECommerce.PaymentService
+dotnet user-secrets set "RabbitMq:Password" "$RABBIT_PASSWORD"                                    --project ECommerce.PaymentService
+dotnet user-secrets set "PaymentService:InternalApiKey" "$INTERNAL_KEY"                           --project ECommerce.PaymentService
+dotnet user-secrets set "FakePaymentProvider:WebhookSecret" "$WEBHOOK_SECRET"                     --project ECommerce.PaymentService
+
+# FakePaymentProvider
+dotnet user-secrets set "FakePaymentProvider:WebhookSecret" "$WEBHOOK_SECRET"                     --project ECommerce.FakePaymentProvider
+
+# NotificationService
+dotnet user-secrets set "ConnectionStrings:NotificationDbConnectionString" "$SQL;Database=NotificationDb" --project ECommerce.NotificationService
+dotnet user-secrets set "RabbitMq:Password" "$RABBIT_PASSWORD"                                    --project ECommerce.NotificationService
+```
+
+On Windows PowerShell, assign the variables with `$SQL_PASSWORD = '...'` and the connection string with `$SQL = "Server=localhost,14333;User Id=sa;Password=$SQL_PASSWORD;Encrypt=True;TrustServerCertificate=True"`; the `dotnet user-secrets` commands are the same.
+
+**3. Start the four services** with their `https` launch profiles. In Visual Studio, use *Configure Startup Projects → Multiple startup projects*. The services then listen on:
+
+| Service | URL |
+|---|---|
+| Main API | `https://localhost:7037` (Swagger at `/swagger`) |
+| PaymentService | `https://localhost:7007` |
+| FakePaymentProvider | `https://localhost:7203` |
+| NotificationService | background worker, no HTTP endpoint |
+
+Emails go to Mailpit at `http://localhost:8025`, and migrations run on startup as in Docker. If the browser warns about the development certificate, run `dotnet dev-certs https --trust` once.
 
 ---
 
@@ -385,7 +444,7 @@ All ports are published to `127.0.0.1` only. The defaults below come from `compo
 | **RabbitMQ Management** | `http://localhost:15672` | User `ecommerce`, password = `RABBITMQ_PASSWORD` (`RABBITMQ_UI_PORT`) |
 | **Seq** | `http://localhost:5341` | User `admin`, password = `SEQ_ADMIN_PASSWORD` (`SEQ_UI_PORT`) |
 
-Not published to the host: SQL Server (1433), AMQP (5672), SMTP (1025). Reach SQL Server with `docker compose exec` (see the walkthrough).
+SQL Server is published only as `127.0.0.1:14333`. AMQP (5672) and SMTP (1025) stay on the private Compose network unless you use `compose.ide.yml` (see [Run from an IDE](#run-from-an-ide)).
 
 Swagger UI is registered by the main API and PaymentService only when running in Development, as configured by Compose. FakePaymentProvider simulates an external gateway; its browser checkout opens through the `paymentUrl` returned when a payment is started.
 

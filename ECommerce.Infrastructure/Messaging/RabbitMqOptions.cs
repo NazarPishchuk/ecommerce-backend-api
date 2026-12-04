@@ -1,6 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore.Storage.ValueConversion.Internal;
-
-namespace ECommerce.Infrastructure.Messaging;
+﻿namespace ECommerce.Infrastructure.Messaging;
 
 public sealed class RabbitMqOptions
 {
