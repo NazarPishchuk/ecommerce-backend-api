@@ -38,8 +38,8 @@ public class OrderService(
         if (cart.CartItems.Count == 0)
         {
             return Result<GetOrderDto>.Failure(new Error(
-                "Order.Failure",
-                ErrorType.Failure,
+                "Order.EmptyCart",
+                ErrorType.Validation,
                 "Cart has no items."));
         }
 
