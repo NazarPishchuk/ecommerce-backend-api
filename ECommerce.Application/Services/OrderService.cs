@@ -17,7 +17,7 @@ public class OrderService(
     IOrderRepository orderRepository,
     IMapper mapper) : IOrderService
 {
-    public async Task<Result> CheckoutAsync(
+    public async Task<Result<GetOrderDto>> CheckoutAsync(
         string userId,
         CancellationToken cancellationToken)
     {
@@ -37,9 +37,9 @@ public class OrderService(
         // is not empty
         if (cart.CartItems.Count == 0)
         {
-            return Result.Failure(new Error(
-                "Order.Failure",
-                ErrorType.Failure,
+            return Result<GetOrderDto>.Failure(new Error(
+                "Order.EmptyCart",
+                ErrorType.Validation,
                 "Cart has no items."));
         }
 
@@ -53,7 +53,7 @@ public class OrderService(
                 || item.Product.IsBlocked
                 || item.Product.SellerProfileId is null)
             {
-                return Result.Failure(new Error(
+                return Result<GetOrderDto>.Failure(new Error(
                     "CartItem.Unavailable",
                     ErrorType.Conflict,
                     "Product is not available."));
@@ -61,7 +61,7 @@ public class OrderService(
 
             if (product.Quantity < item.Quantity)
             {
-                return Result.Failure(new Error(
+                return Result<GetOrderDto>.Failure(new Error(
                     "Order.InsufficientStock",
                     ErrorType.Conflict,
                     $"There is not enough stock for product '{product.Name}'."));
@@ -95,7 +95,7 @@ public class OrderService(
 
             if (sellerProfile is null)
             {
-                return Result.Failure(new Error(
+                return Result<GetOrderDto>.Failure(new Error(
                     "Order.SellerUnavailable",
                     ErrorType.Conflict,
                     "One of the sellers is currently unavailable."));
@@ -143,7 +143,7 @@ public class OrderService(
 
         if (!cartConsumed)
         {
-            return Result.Failure(new Error(
+            return Result<GetOrderDto>.Failure(new Error(
                 "Order.CheckoutConflict",
                 ErrorType.Conflict,
                 "Cart changed during checkout. Please refresh it and try again."));
@@ -159,7 +159,7 @@ public class OrderService(
 
             if (!stockUpdated)
             {
-                return Result.Failure(new Error(
+                return Result<GetOrderDto>.Failure(new Error(
                 "Order.CheckoutConflict",
                 ErrorType.Conflict,
                 "One or more products changed during checkout. " +
@@ -179,7 +179,10 @@ public class OrderService(
         await transaction.CommitAsync(
             cancellationToken);
 
-        return Result.Success();
+        return await GetMineByIdAsync(
+            order.Id,
+            userId,
+            cancellationToken);
     }
 
     public async Task<Result<IReadOnlyList<GetOrderListDto>>> GetMineAsync(
