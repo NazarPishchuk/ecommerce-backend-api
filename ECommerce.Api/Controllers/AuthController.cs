@@ -9,6 +9,7 @@ namespace ECommerce.Api.Controllers;
 public sealed class AuthController(IAuthService authService) : ApiControllerBase
 {
     [HttpPost("register")]
+    [ProducesResponseType(typeof(RegisterResponse), StatusCodes.Status201Created)]
     public async Task<ActionResult<RegisterResponse>> Register(RegisterRequest request, CancellationToken cancellationToken)
     {
         var result = await authService.RegisterAsync(request, cancellationToken);
