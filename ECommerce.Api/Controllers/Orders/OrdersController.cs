@@ -17,7 +17,8 @@ public class OrdersController(
 {
     [HttpPost]
     [Authorize(Roles = AppRoles.Customer)]
-    public async Task<IActionResult> CreateOrderAsync(
+    [ProducesResponseType(typeof(GetOrderDto), StatusCodes.Status201Created)]
+    public async Task<ActionResult<GetOrderDto>> CreateOrderAsync(
         CancellationToken cancellationToken)
     {
         var result = await orderService.CheckoutAsync(
@@ -29,7 +30,10 @@ public class OrdersController(
             return MapError(result.Error!);
         }
 
-        return Created();
+        return CreatedAtRoute(
+            nameof(GetMineByIdAsync),
+            new { id = result.Value!.Id },
+            result.Value);
     }
 
     [HttpGet]
@@ -44,7 +48,7 @@ public class OrdersController(
         return Ok(result.Value);
     }
 
-    [HttpGet("{id:int}")]
+    [HttpGet("{id:int}", Name = nameof(GetMineByIdAsync))]
     [Authorize(Roles = AppRoles.Customer)]
     public async Task<ActionResult<GetOrderDto>> GetMineByIdAsync(
         int id,

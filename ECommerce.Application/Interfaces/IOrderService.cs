@@ -7,7 +7,7 @@ namespace ECommerce.Application.Interfaces;
 
 public interface IOrderService
 {
-    Task<Result> CheckoutAsync(
+    Task<Result<GetOrderDto>> CheckoutAsync(
         string userId,
         CancellationToken cancellationToken);
 
