@@ -24,14 +24,105 @@ public class OrderRepository(
             cancellationToken);
     }
 
-    public Task<Order?> GetByIdAndUserIdForUpdateAsync(int id, string userId, CancellationToken cancellationToken)
+    public async Task<bool> TryStartPaymentAttemptAsync(
+        int orderId,
+        string userId,
+        Guid paymentAttemptId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
     {
-        return dbContext.Orders
-            .Include(x => x.SellerOrders)
-                .ThenInclude(x => x.OrderItems)
-            .FirstOrDefaultAsync(
-            x => x.Id == id && x.UserId == userId,
-            cancellationToken);
+        var affectedRows = await dbContext.Orders
+            .Where(order =>
+                order.Id == orderId &&
+                order.UserId == userId &&
+                order.Status == OrderStatus.Pending &&
+                order.PaymentStatus == OrderPaymentStatus.Unpaid &&
+                order.ReservationExpiresAtUtc > now)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(
+                        order => order.PaymentStatus,
+                        OrderPaymentStatus.PaymentPending)
+                    .SetProperty(
+                        order => order.PaymentAttemptId,
+                        paymentAttemptId),
+                cancellationToken);
+
+        return affectedRows == 1;
+    }
+
+    public async Task<bool> TryMarkPaymentAttemptFailedAsync(
+        int orderId,
+        Guid paymentAttemptId,
+        CancellationToken cancellationToken)
+    {
+        var affectedRows = await dbContext.Orders
+            .Where(order =>
+                order.Id == orderId &&
+                order.Status == OrderStatus.Pending &&
+                order.PaymentStatus == OrderPaymentStatus.PaymentPending &&
+                order.PaymentAttemptId == paymentAttemptId)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(
+                        order => order.PaymentStatus,
+                        OrderPaymentStatus.Unpaid)
+                    .SetProperty(
+                        order => order.PaymentAttemptId,
+                        (Guid?)null),
+                cancellationToken);
+
+        return affectedRows == 1;
+    }
+
+    public async Task<bool> TryMarkPaymentSucceededAsync(
+        int orderId,
+        Guid paymentId,
+        decimal amount,
+        DateTimeOffset paidAtUtc,
+        CancellationToken cancellationToken)
+    {
+        var affectedRows = await dbContext.Orders
+            .Where(order =>
+                order.Id == orderId &&
+                order.Status == OrderStatus.Pending &&
+                order.PaymentStatus == OrderPaymentStatus.PaymentPending &&
+                order.PaymentAttemptId == paymentId &&
+                order.TotalAmount == amount)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(
+                        order => order.PaymentStatus,
+                        OrderPaymentStatus.Paid)
+                    .SetProperty(
+                        order => order.PaymentId,
+                        paymentId)
+                    .SetProperty(
+                        order => order.PaidAtUtc,
+                        paidAtUtc),
+                cancellationToken);
+
+        return affectedRows == 1;
+    }
+
+    public async Task<bool> TryCancelOrderAsync(
+        int orderId,
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        var affectedRows = await dbContext.Orders
+            .Where(order =>
+                order.Id == orderId &&
+                order.UserId == userId &&
+                order.Status == OrderStatus.Pending &&
+                order.PaymentStatus == OrderPaymentStatus.Unpaid)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    order => order.Status,
+                    OrderStatus.Cancelled),
+                cancellationToken);
+
+        return affectedRows == 1;
     }
 
     public async Task<IReadOnlyList<Order>> GetByUserIdAsync(
@@ -110,8 +201,7 @@ public class OrderRepository(
                 x.SellerProfile != null &&
                 x.SellerProfile.UserId == userId &&
                 x.Status == SellerOrderStatus.Pending &&
-                x.Order.PaymentId != null &&
-                x.Order.PaidAtUtc != null &&
+                x.Order.PaymentStatus == OrderPaymentStatus.Paid &&
                 (x.Order.Status == OrderStatus.Pending ||
                  x.Order.Status == OrderStatus.Processing))
             .ExecuteUpdateAsync(
@@ -160,8 +250,7 @@ public class OrderRepository(
                 x.SellerProfile != null &&
                 x.SellerProfile.UserId == userId &&
                 x.Status == SellerOrderStatus.Pending &&
-                x.Order.PaymentId != null &&
-                x.Order.PaidAtUtc != null &&
+                x.Order.PaymentStatus == OrderPaymentStatus.Paid &&
                 (x.Order.Status == OrderStatus.Pending ||
                  x.Order.Status == OrderStatus.Processing))
             .ExecuteUpdateAsync(

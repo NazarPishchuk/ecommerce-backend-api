@@ -176,7 +176,8 @@ public sealed class PaymentEventsConsumer(
                     cancellationToken);
 
                 if (result is PaymentEventHandlingResult.Processed
-                    or PaymentEventHandlingResult.AlreadyProcessed)
+                    or PaymentEventHandlingResult.AlreadyProcessed
+                    or PaymentEventHandlingResult.StaleIgnored)
                 {
                     logger.LogInformation(
                         "Payment event {MessageId} handled with result {Result}.",
@@ -186,8 +187,12 @@ public sealed class PaymentEventsConsumer(
                     return true;
                 }
 
-                logger.LogWarning(
-                    "Payment event {MessageId} rejected with result {Result}.",
+                logger.Log(
+                    result is PaymentEventHandlingResult.UnexpectedPaymentSucceeded
+                        or PaymentEventHandlingResult.Conflict
+                        ? LogLevel.Error
+                        : LogLevel.Warning,
+                    "Payment event {MessageId} rejected with result {Result} and sent to the dead-letter queue.",
                     delivery.BasicProperties.MessageId,
                     result);
 
