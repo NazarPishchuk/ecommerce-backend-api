@@ -1,0 +1,64 @@
+using ECommerce.PaymentService.Controllers;
+using ECommerce.PaymentService.Persistence;
+using ECommerce.PaymentService.Providers;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+
+namespace ECommerce.IntegrationTests.Payments;
+
+/// <summary>
+/// PaymentService in-process, on its own SQL Server database, with a fake
+/// payment provider and without background workers (outbox, RabbitMQ).
+/// Runs in the "Testing" environment, so no local settings or user secrets
+/// are loaded.
+/// </summary>
+public sealed class PaymentServiceFactory(
+    string connectionString,
+    FakeProvider provider) : WebApplicationFactory<PaymentController>
+{
+    public const string InternalApiKey = "integration-tests-internal-api-key-0123456789";
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Testing");
+
+        builder.UseSetting("PaymentService:InternalApiKey", InternalApiKey);
+        builder.UseSetting("ConnectionStrings:PaymentDbConnectionString", connectionString);
+        builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
+        builder.UseSetting("FakePaymentProvider:BaseUrl", "http://provider.test/");
+        builder.UseSetting("FakePaymentProvider:WebhookSecret", "integration-tests-webhook-secret");
+        builder.UseSetting("RabbitMq:HostName", "rabbitmq.test");
+        builder.UseSetting("RabbitMq:UserName", "test");
+        builder.UseSetting("RabbitMq:Password", "test");
+        builder.UseSetting("RabbitMq:ExchangeName", "test");
+
+        builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IHostedService>();
+            services.RemoveAll<IPaymentProvider>();
+            services.AddSingleton<IPaymentProvider>(provider);
+        });
+    }
+
+    public async Task MigrateAsync()
+    {
+        await using var scope = Services.CreateAsyncScope();
+
+        await scope.ServiceProvider
+            .GetRequiredService<PaymentDbContext>()
+            .Database.MigrateAsync();
+    }
+
+    public HttpClient CreateInternalClient(string apiKey = InternalApiKey)
+    {
+        var client = CreateDefaultClient(new Uri("http://localhost/"));
+        client.DefaultRequestHeaders.Add("X-Internal-Api-Key", apiKey);
+
+        return client;
+    }
+}
