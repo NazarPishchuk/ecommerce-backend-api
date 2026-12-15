@@ -35,7 +35,8 @@ public sealed class PaymentServiceClient(
                     request.PaymentId,
                     request.OrderId,
                     request.Amount,
-                    request.Currency
+                    request.Currency,
+                    request.ExpiresAtUtc
                 },
                 JsonOptions,
                 cancellationToken);
@@ -104,6 +105,17 @@ public sealed class PaymentServiceClient(
         if (response.StatusCode == HttpStatusCode.Conflict)
         {
             var error = await TryReadErrorAsync(response, cancellationToken);
+
+            if (error?.Code == PaymentApiErrorCodes.Expired)
+            {
+                logger.LogInformation(
+                    "PaymentService reported payment {PaymentId} of order {OrderId} as expired at {ExpiresAtUtc}.",
+                    request.PaymentId,
+                    request.OrderId,
+                    request.ExpiresAtUtc);
+
+                return new PaymentGatewayResult.Expired();
+            }
 
             if (error?.Code is PaymentApiErrorCodes.ParametersMismatch
                 or PaymentApiErrorCodes.OrderHasAnotherActivePayment)

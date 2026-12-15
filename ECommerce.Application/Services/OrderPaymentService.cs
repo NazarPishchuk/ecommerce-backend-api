@@ -40,7 +40,8 @@ public class OrderPaymentService(
                 paymentAttemptId,
                 order.Id,
                 order.TotalAmount,
-                PaymentDefaults.Currency),
+                PaymentDefaults.Currency,
+                order.ReservationExpiresAtUtc),
             cancellationToken);
 
         switch (gatewayResult)
@@ -73,6 +74,11 @@ public class OrderPaymentService(
                     "Payment.AttemptFailed",
                     ErrorType.Conflict,
                     "The payment attempt has failed. You can start a new payment.");
+
+            case PaymentGatewayResult.Expired:
+                // The deadline passed while the request was in flight. The
+                // attempt stays as it is; expiry handling cancels the order.
+                return ReservationExpired();
 
             case PaymentGatewayResult.Rejected:
                 return Failure(
@@ -132,10 +138,8 @@ public class OrderPaymentService(
 
             if (order.ReservationExpiresAtUtc <= now)
             {
-                return AttemptFailure(
-                    "Order.ReservationExpired",
-                    ErrorType.Conflict,
-                    "The reservation of this order has expired. It can no longer be paid.");
+                return Result<(Order, Guid)>.Failure(
+                    ReservationExpiredError);
             }
 
             if (order.PaymentStatus == OrderPaymentStatus.PaymentPending)
@@ -164,6 +168,17 @@ public class OrderPaymentService(
             "Order.PaymentConflict",
             ErrorType.Conflict,
             "The order changed while starting the payment. Please try again.");
+    }
+
+    private static readonly Error ReservationExpiredError = new(
+        "Order.ReservationExpired",
+        ErrorType.Conflict,
+        "The reservation of this order has expired. It can no longer be paid.");
+
+    private static Result<CreateOrderPaymentResult> ReservationExpired()
+    {
+        return Result<CreateOrderPaymentResult>.Failure(
+            ReservationExpiredError);
     }
 
     private static Result<CreateOrderPaymentResult> Failure(

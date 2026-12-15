@@ -6,9 +6,10 @@ namespace ECommerce.FakePaymentProvider.Services;
 public class PaymentSessionService(
     IPaymentSessionStore sessionStore,
     IPaymentWebhookSender webhookSender,
-    IConfiguration configuration) : IPaymentSessionService
+    IConfiguration configuration,
+    TimeProvider timeProvider) : IPaymentSessionService
 {
-    public CreatePaymentSessionResultDto? CreateSession(
+    public CreatePaymentSessionResult CreateSession(
         CreatePaymentSessionDto dto)
     {
         var baseUrl =
@@ -16,20 +17,23 @@ public class PaymentSessionService(
             ?? throw new InvalidOperationException(
                 "PublicBaseUrl is not configured.");
 
-        var session = sessionStore.GetOrCreate(
+        var creation = sessionStore.GetOrCreate(
             dto.PaymentId,
             dto.Amount,
-            dto.Currency.ToUpperInvariant());
+            dto.Currency.ToUpperInvariant(),
+            dto.ExpiresAtUtc);
 
-        if (session is null)
-            return null;
+        if (creation.Session is null)
+            return new CreatePaymentSessionResult(creation.Status, null);
 
         var paymentUrl =
-            $"{baseUrl.TrimEnd('/')}/pay/{session.Id}";
+            $"{baseUrl.TrimEnd('/')}/pay/{creation.Session.Id}";
 
-        return new CreatePaymentSessionResultDto(
-            session.Id,
-            paymentUrl);
+        return new CreatePaymentSessionResult(
+            creation.Status,
+            new CreatePaymentSessionResultDto(
+                creation.Session.Id,
+                paymentUrl));
     }
 
     public GetPaymentSessionDto? GetSession(string id)
@@ -43,9 +47,17 @@ public class PaymentSessionService(
             session.Id,
             session.Amount,
             session.Currency,
-            session.Status);
+            session.Status,
+            session.ExpiresAtUtc);
     }
 
+    /// <summary>
+    /// Completes a pending session and reports its terminal status to the
+    /// merchant. The status and the deadline are checked under the session
+    /// lock: a successful payment at or after the deadline fails the session
+    /// instead. A terminal session never changes; repeating the call resends
+    /// its result (also after the deadline).
+    /// </summary>
     public async Task<SessionCompletionResult> CompleteSessionAsync(
         string id,
         bool succeeded,
@@ -73,12 +85,22 @@ public class PaymentSessionService(
             }
             else
             {
-                session.Status = targetStatus;
+                var now = timeProvider.GetUtcNow();
 
-                if (succeeded)
-                    session.PaidAt = DateTime.UtcNow;
+                if (succeeded && now >= session.ExpiresAtUtc)
+                {
+                    session.Status = FakePaymentStatus.Failed;
+                    result = SessionCompletionResult.Expired;
+                }
+                else
+                {
+                    session.Status = targetStatus;
 
-                result = SessionCompletionResult.Completed;
+                    if (succeeded)
+                        session.PaidAt = now.UtcDateTime;
+
+                    result = SessionCompletionResult.Completed;
+                }
             }
         }
 
@@ -89,4 +111,3 @@ public class PaymentSessionService(
         return result;
     }
 }
-

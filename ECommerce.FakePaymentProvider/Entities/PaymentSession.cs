@@ -10,10 +10,16 @@ public class PaymentSession
 
     public string Currency { get; init; } = string.Empty;
 
+    /// <summary>
+    /// Absolute deadline sent by the merchant. A successful payment is
+    /// accepted only before it; it is never extended.
+    /// </summary>
+    public DateTimeOffset ExpiresAtUtc { get; init; }
+
     public FakePaymentStatus Status { get; set; } =
         FakePaymentStatus.Pending;
 
-    public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; init; }
 
     public DateTime? PaidAt { get; set; }
 }
