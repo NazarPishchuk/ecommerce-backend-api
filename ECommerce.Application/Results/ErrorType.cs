@@ -8,5 +8,11 @@ public enum ErrorType
     Conflict,
     Unauthorized,
     Forbidden,
-    Failure
+    Failure,
+
+    /// <summary>
+    /// A dependency did not answer or its answer is unknown; the operation
+    /// may be retried.
+    /// </summary>
+    Unavailable
 }

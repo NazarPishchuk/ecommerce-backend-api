@@ -109,8 +109,19 @@ namespace ECommerce.Infrastructure.Migrations
                     b.Property<DateTimeOffset?>("PaidAtUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<Guid?>("PaymentAttemptId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid?>("PaymentId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PaymentStatus")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<DateTimeOffset>("ReservationExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -129,7 +140,14 @@ namespace ECommerce.Infrastructure.Migrations
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("Orders");
+                    b.ToTable("Orders", t =>
+                        {
+                            t.HasCheckConstraint("CK_Orders_PaidState", "([PaymentStatus] IN ('Paid', 'PartiallyRefunded', 'Refunded') AND [PaymentId] IS NOT NULL AND [PaidAtUtc] IS NOT NULL) OR ([PaymentStatus] IN ('Unpaid', 'PaymentPending') AND [PaymentId] IS NULL AND [PaidAtUtc] IS NULL)");
+
+                            t.HasCheckConstraint("CK_Orders_PaymentStatus", "[PaymentStatus] IN ('Unpaid', 'PaymentPending', 'Paid', 'PartiallyRefunded', 'Refunded')");
+
+                            t.HasCheckConstraint("CK_Orders_PendingAttempt", "[PaymentStatus] <> 'PaymentPending' OR [PaymentAttemptId] IS NOT NULL");
+                        });
                 });
 
             modelBuilder.Entity("ECommerce.Domain.Entities.OrderItem", b =>

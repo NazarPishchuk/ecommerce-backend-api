@@ -1,12 +1,13 @@
-using ECommerce.Api.Services;
 using ECommerce.Application.Authentication;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Mapping;
+using ECommerce.Application.Orders;
 using ECommerce.Application.Services;
 using ECommerce.Infrastructure.Authentication;
 using ECommerce.Infrastructure.Identity;
 using ECommerce.Infrastructure.Messaging;
 using ECommerce.Infrastructure.Messaging.Payments;
+using ECommerce.Infrastructure.Payments;
 using ECommerce.Infrastructure.Persistence;
 using ECommerce.Infrastructure.Persistence.Outbox;
 using ECommerce.Infrastructure.Persistence.Repositories;
@@ -185,6 +186,18 @@ builder.Services.AddScoped<IOrderRepository, OrderRepository>();
 
 builder.Services.AddScoped<IOrderService, OrderService>();
 
+builder.Services.AddSingleton(TimeProvider.System);
+
+var orderReservationOptions = builder.Configuration
+    .GetSection(OrderReservationOptions.SectionName)
+    .Get<OrderReservationOptions>()
+    ?? new OrderReservationOptions();
+
+if (orderReservationOptions.Ttl <= TimeSpan.Zero)
+    throw new InvalidOperationException("Order reservation TTL must be positive.");
+
+builder.Services.AddSingleton(orderReservationOptions);
+
 
 builder.Services.Configure<JwtOptions>(
     builder.Configuration.GetSection(JwtOptions.SectionName));
@@ -213,14 +226,21 @@ if (string.IsNullOrWhiteSpace(paymentServiceInternalApiKey) ||
     paymentServiceInternalApiKey.Length < 32)
     throw new InvalidOperationException("PaymentService internal API key must be at least 32 characters.");
 
+builder.Services.AddScoped<IOrderPaymentService, OrderPaymentService>();
+
+// No automatic retries: an unknown result keeps the order in PaymentPending
+// and the customer's next /pay repeats the same payment attempt.
 builder.Services.AddHttpClient<
-    IOrderPaymentService,
-    OrderPaymentService>(client =>
+    IPaymentGateway,
+    PaymentServiceClient>(client =>
     {
         client.BaseAddress = new Uri(
             builder.Configuration["PaymentService:BaseUrl"]
             ?? throw new InvalidOperationException(
                 "PaymentService BaseUrl is not configured."));
+        client.Timeout = builder.Configuration.GetValue(
+            "PaymentService:Timeout",
+            TimeSpan.FromSeconds(10));
         client.DefaultRequestHeaders.Add(
             "X-Internal-Api-Key",
             paymentServiceInternalApiKey);

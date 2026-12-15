@@ -1,4 +1,5 @@
 ﻿using ECommerce.Domain.Entities;
+using ECommerce.Domain.Enums;
 using ECommerce.Infrastructure.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
@@ -23,5 +24,44 @@ public class OrderConfiguration
         builder.Property(x => x.Status)
           .HasConversion<string>()
           .HasMaxLength(50);
+
+        builder.Property(x => x.PaymentStatus)
+            .HasConversion<string>()
+            .HasMaxLength(50);
+
+        builder.ToTable(table =>
+        {
+            var allStatuses = string.Join(
+                ", ",
+                Enum.GetNames<OrderPaymentStatus>()
+                    .Select(name => $"'{name}'"));
+
+            var paidStatuses =
+                $"'{nameof(OrderPaymentStatus.Paid)}', " +
+                $"'{nameof(OrderPaymentStatus.PartiallyRefunded)}', " +
+                $"'{nameof(OrderPaymentStatus.Refunded)}'";
+
+            var unpaidStatuses =
+                $"'{nameof(OrderPaymentStatus.Unpaid)}', " +
+                $"'{nameof(OrderPaymentStatus.PaymentPending)}'";
+
+            table.HasCheckConstraint(
+                "CK_Orders_PaymentStatus",
+                $"[PaymentStatus] IN ({allStatuses})");
+
+            // A successful payment is recorded exactly when the order is in
+            // one of the paid states.
+            table.HasCheckConstraint(
+                "CK_Orders_PaidState",
+                $"([PaymentStatus] IN ({paidStatuses}) " +
+                "AND [PaymentId] IS NOT NULL AND [PaidAtUtc] IS NOT NULL) " +
+                $"OR ([PaymentStatus] IN ({unpaidStatuses}) " +
+                "AND [PaymentId] IS NULL AND [PaidAtUtc] IS NULL)");
+
+            table.HasCheckConstraint(
+                "CK_Orders_PendingAttempt",
+                $"[PaymentStatus] <> '{nameof(OrderPaymentStatus.PaymentPending)}' " +
+                "OR [PaymentAttemptId] IS NOT NULL");
+        });
     }
 }
