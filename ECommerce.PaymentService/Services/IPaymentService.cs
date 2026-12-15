@@ -5,6 +5,7 @@ namespace ECommerce.PaymentService.Services;
 public interface IPaymentService
 {
     Task<PaymentCreationResult> CreatePaymentAsync(
+        Guid paymentId,
         int orderId,
         decimal amount,
         string currency,
