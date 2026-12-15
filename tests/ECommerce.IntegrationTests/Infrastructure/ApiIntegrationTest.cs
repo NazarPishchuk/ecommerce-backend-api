@@ -27,6 +27,7 @@ public abstract class ApiIntegrationTest(SqlServerFixture sqlServer) : IAsyncLif
                     sqlServer.CreateConnectionString(type.Name)))).Value;
 
         Gateway.Reset();
+        Host.StockFaults.Reset();
     }
 
     public Task DisposeAsync() => Task.CompletedTask;

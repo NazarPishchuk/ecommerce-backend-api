@@ -1,6 +1,7 @@
 ﻿using ECommerce.Application.DTOs.Orders.Admin;
 using ECommerce.Application.DTOs.Orders.Customer;
 using ECommerce.Application.DTOs.Orders.Seller;
+using ECommerce.Application.Orders;
 using ECommerce.Application.Results;
 
 namespace ECommerce.Application.Interfaces;
@@ -32,6 +33,27 @@ public interface IOrderService
     Task<Result> CancelAsync(
         int id,
         string userId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A page of orders whose reservation expired at <paramref name="now"/>
+    /// (with a payment in progress: also the grace period), after
+    /// <paramref name="after"/>.
+    /// </summary>
+    Task<IReadOnlyList<ExpiredOrderRef>> GetExpiredOrdersPageAsync(
+        DateTimeOffset now,
+        ExpiredOrderRef? after,
+        int take,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Cancels the order if it is still expired at <paramref name="now"/>
+    /// and returns its stock exactly once. Fails with
+    /// <c>Order.CancelNotAllowed</c> if another operation changed it first.
+    /// </summary>
+    Task<Result<ExpiredOrderCancellation>> CancelExpiredAsync(
+        int orderId,
+        DateTimeOffset now,
         CancellationToken cancellationToken);
 
     Task<Result> ConfirmSellerOrderAsync(
