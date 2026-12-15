@@ -72,3 +72,10 @@ tests/
 - Plan first for big changes. Do not touch secrets (.env, connection strings, keys).
 - Before finishing a task: dotnet build and dotnet test must pass.
 - Do not change unrelated code.
+
+## Git and Commit Guidelines
+- Never add Claude or other AI tools as automatic co-authors in Git commits.
+- Never include automatically generated AI attribution trailers, signatures, or promotional text in commit messages or pull request descriptions.
+- Use concise, professional Conventional Commits.
+- Never create commits, push changes, or merge pull requests without explicit user approval.
+- Never rewrite published Git history without explicit user approval.
