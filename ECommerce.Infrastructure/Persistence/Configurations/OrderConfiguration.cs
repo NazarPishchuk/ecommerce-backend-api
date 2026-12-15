@@ -29,6 +29,13 @@ public class OrderConfiguration
             .HasConversion<string>()
             .HasMaxLength(50);
 
+        // Finds expired reservations: only active orders are indexed, in
+        // deadline order (the clustered key Id follows implicitly).
+        builder.HasIndex(x => x.ReservationExpiresAtUtc)
+            .HasDatabaseName("IX_Orders_ReservationExpiresAtUtc")
+            .HasFilter($"[Status] = N'{nameof(OrderStatus.Pending)}'")
+            .IncludeProperties(x => x.PaymentStatus);
+
         builder.ToTable(table =>
         {
             var allStatuses = string.Join(

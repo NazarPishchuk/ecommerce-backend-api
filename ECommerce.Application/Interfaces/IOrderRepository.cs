@@ -1,4 +1,5 @@
-﻿using ECommerce.Domain.Entities;
+﻿using ECommerce.Application.Orders;
+using ECommerce.Domain.Entities;
 
 namespace ECommerce.Application.Interfaces;
 
@@ -29,8 +30,9 @@ public interface IOrderRepository
 
     /// <summary>
     /// PaymentPending → Unpaid, only if <paramref name="paymentAttemptId"/> is
-    /// the current attempt of an active order. The reservation expiry is not
-    /// checked: a terminal failure always releases the attempt.
+    /// the current attempt. The order status and the reservation expiry are
+    /// not checked: a terminal failure always releases the attempt, also of
+    /// an order that was cancelled while the attempt was in progress.
     /// </summary>
     Task<bool> TryMarkPaymentAttemptFailedAsync(
         int orderId,
@@ -57,9 +59,36 @@ public interface IOrderRepository
         string userId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Pending, unpaid orders whose reservation expired at
+    /// <paramref name="now"/>; with a payment in progress, only those that
+    /// expired at <paramref name="paymentPendingCutoff"/>. Ordered by
+    /// deadline and id, starting after <paramref name="after"/>.
+    /// </summary>
+    Task<IReadOnlyList<ExpiredOrderRef>> GetExpiredOrdersPageAsync(
+        DateTimeOffset now,
+        DateTimeOffset paymentPendingCutoff,
+        ExpiredOrderRef? after,
+        int take,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sets the order to Cancelled if it is expired by the same rule as
+    /// <see cref="GetExpiredOrdersPageAsync"/>. The payment status and the
+    /// current attempt are kept.
+    /// </summary>
+    Task<bool> TryCancelExpiredOrderAsync(
+        int orderId,
+        DateTimeOffset now,
+        DateTimeOffset paymentPendingCutoff,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Cancels all seller orders of the order if all are still pending.
+    /// Called in the transaction that has just cancelled the order itself.
+    /// </summary>
     Task<bool> TryCancelSellerOrdersAsync(
         int orderId,
-        string userId,
         CancellationToken cancellationToken);
 
     Task<IReadOnlyList<SellerOrder>> GetSellerOrdersByUserIdAsync(

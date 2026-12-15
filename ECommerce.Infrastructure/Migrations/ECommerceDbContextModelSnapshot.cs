@@ -138,6 +138,12 @@ namespace ECommerce.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ReservationExpiresAtUtc")
+                        .HasDatabaseName("IX_Orders_ReservationExpiresAtUtc")
+                        .HasFilter("[Status] = N'Pending'");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ReservationExpiresAtUtc"), new[] { "PaymentStatus" });
+
                     b.HasIndex("UserId");
 
                     b.ToTable("Orders", t =>
