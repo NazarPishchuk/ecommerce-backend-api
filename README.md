@@ -31,7 +31,7 @@ A layered REST API, RabbitMQ-backed messaging, and dedicated payment and email s
 
 This repository implements the backend of a **multi-vendor marketplace**. Customers browse a catalog contributed by independent sellers, fill one cart, and check out once; the system splits that checkout into **per-seller sub-orders**. Payment is handled by a separate service that talks to a bundled provider simulator and reports results back to the main API asynchronously.
 
-> **Order flow:** create an order → complete payment → reconcile the successful payment with the order → let sellers confirm and begin processing their portions. Payment-first is enforced: only unpaid orders can be cancelled and only paid orders can be confirmed. Refunds and automatic cancellation of expired orders are not implemented yet; see [Roadmap / Planned Enhancements](#roadmap).
+> **Order flow:** create an order → complete payment → reconcile the successful payment with the order → let sellers confirm and begin processing their portions. Payment-first is enforced: customers can cancel only unpaid orders, orders that are not paid in time are cancelled automatically, and only paid orders can be confirmed. Refunds are not implemented yet; see [Roadmap / Planned Enhancements](#roadmap).
 
 The system runs as **four .NET processes** plus four infrastructure containers:
 
@@ -96,6 +96,7 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 - Stock is **reserved at checkout** for 30 minutes (`Orders:Reservation:Ttl`); paying does not extend the reservation.
 - Every order has two independent states: `Status` (fulfilment: `Pending`, `Processing`, `Rejected`, `Cancelled`) and `PaymentStatus` (`Unpaid`, `PaymentPending`, `Paid`; `PartiallyRefunded` and `Refunded` are reserved for refunds).
 - Customers can cancel only `Unpaid` orders; cancellation restores stock exactly once.
+- A background worker in the API cancels **expired orders** and returns their stock (every 30 s, `Orders:ExpirationWorker`). An `Unpaid` order is cancelled at its reservation deadline. A `PaymentPending` order gets a 2-minute grace period (`Orders:Reservation:PaymentPendingGracePeriod`) so a payment accepted just before the deadline can still be reported; it is cancelled after that, keeping its payment attempt id. Each order is cancelled in its own transaction by a conditional update, so manual cancel, payment start, payment events and several API instances never cancel an order twice or return stock twice. An order that fails to cancel is retried in the next cycle and does not hold up the others.
 - Sellers can list, confirm or reject their own seller orders, only after the order is `Paid`. Rejecting a paid seller order does not refund it yet.
 - Customers list and view their own orders; admins have read access to all orders.
 
@@ -106,6 +107,7 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 - HTTP answers never decide the financial state on their own. A timeout, a network error or an unexpected status returns `503` and keeps the order `PaymentPending`. Only a reliable terminal failure of the current attempt returns the order to `Unpaid`: a `payment.failed` event or PaymentService reporting the attempt as failed.
 - Payment outcomes travel back to the API as `payment.succeeded` / `payment.failed` events. They are applied only to the order's current attempt and only if amount and currency match. Stale failures are ignored, duplicates have no side effects, and an unexpected success is dead-lettered for manual handling.
 - `/pay` is refused once the reservation has expired, including retries of a pending attempt.
+- The reservation deadline travels with the payment: the API sends it to PaymentService, which stores it and passes it to the provider. Retries never extend it. After the deadline PaymentService creates no payment and no provider session and hands out no checkout URL (`409 Payment.Expired`, shown to the customer as `409 Order.ReservationExpired`); the provider refuses to open a session, and a *successful* completion of an open checkout page at or after the deadline fails the session instead. A payment that already succeeded or failed is reported as it is.
 
 ### Email notifications
 
@@ -207,6 +209,7 @@ ecommerce-backend-api/
 │   ├── Persistence/                     #   DbContext, configurations, repositories, outbox/inbox, seeding
 │   ├── Identity/  Authentication/       #   IdentityService, ApplicationUser, JWT generation
 │   ├── Messaging/                       #   RabbitMQ publisher, payment-result consumer + topology
+│   ├── Orders/                          #   expired order cancellation worker
 │   └── Migrations/                      #   ECommerceDb migrations
 │
 ├── ECommerce.PaymentService/            # payments API + webhook + outbox (own DB, own migrations)
@@ -528,8 +531,9 @@ Mailpit captures email by default for local development. To send real email, con
 2. The checkout page at `/pay/{sessionId}` offers *Simulate Successful Payment* and *Simulate Failed Payment*. Once a session has a result, it offers *Retry Sending Result*.
 3. Completing a session sends a webhook to PaymentService carrying `providerPaymentId`, `paymentId`, `status` (`Succeeded` or `Failed`) and `paidAt` (success only), signed with HMAC-SHA256 using `PAYMENT_WEBHOOK_SECRET`.
 4. If delivery fails, the page reports it and the result can be re-sent; the session keeps a single final result and rejects a contradicting one with `409`.
+5. Every session carries the order's deadline (shown on the page). Paying at or after it marks the session `Failed` and sends a `Failed` webhook; requests for a new session after the deadline get `409 Session.Expired`.
 
-Sessions live **in memory** in the provider. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling). Restarting it loses open sessions. PaymentService still holds the old `paymentUrl`, so an order whose session was lost stays `PaymentPending` until expired payment attempts are handled (planned).
+Sessions live **in memory** in the provider. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling). Restarting it loses open sessions. PaymentService still holds the old `paymentUrl`, so an order whose session was lost stays `PaymentPending` until the expiry worker cancels it after the grace period.
 
 ### Webhook handling and asynchronous notifications
 
@@ -565,7 +569,8 @@ PaymentService validates the signature and payload, applies the conditional stat
 | SMTP temporarily failing | Retry after 10 s, then 30 s, then dead-letter. |
 | Payment-result handling fails | Up to three attempts 5 s apart, then dead-letter. |
 | SQL Server still starting | Migrations retry for up to about a minute. |
-| Provider webhook not acknowledged | The provider page reports it; the result can be re-sent safely. |
+| Provider webhook not acknowledged | The provider page reports it; the result can be re-sent safely, also after the deadline. |
+| An expired order cannot be cancelled (for example a database error) | Logged; retried in the next cycle of the expiry worker without blocking other expired orders. |
 
 **Local development scope.** The Compose stack runs in `Development`, uses SQL Server's `sa` login with `TrustServerCertificate=True`, and publishes service ports to localhost. Outbox/inbox records, retries, dead-lettering, and idempotent consumers are implemented; this configuration is intended for local evaluation rather than production deployment.
 
@@ -577,15 +582,16 @@ PaymentService validates the signature and payload, applies the conditional stat
 
 The order flow is **create → pay → reconcile payment → seller confirmation → processing**. Known gaps of the current stage:
 
-- No automatic cancellation of expired orders yet: an expired `Unpaid` order keeps its stock until the customer cancels it, and a `PaymentPending` order whose attempt never completes cannot be cancelled.
-- A payment completed through an already open checkout page after the reservation expired is still accepted.
+- A payment accepted before the deadline whose result reaches the API only after the grace period (for example after a long webhook outage) arrives for a cancelled order. It stays `Succeeded` in PaymentService and is dead-lettered for manual refund.
+- A payment whose session expired without any action, or whose provider session could not be opened before the deadline, stays `Pending` in PaymentService (no money was taken; the order is cancelled). There is no reconciliation job yet.
+- Deadlines are compared with each service's own clock; the grace period absorbs small clock differences between them.
 - No refunds: rejecting a paid seller order keeps the money, and an unexpected `payment.succeeded` (for example for a cancelled order) is dead-lettered for manual handling.
 
 Planned:
 
 - Add refund processing (partial, per seller order).
 - Build a dedicated Delivery and Fulfillment Service for shipment processing, tracking, and delivery transitions. `Shipped` and `Delivered` statuses already exist in the domain model; the workflow is not implemented yet.
-- Automatically cancel expired orders and expire abandoned payment attempts.
+- Reconcile payments left `Pending` in PaymentService after their deadline, and refund late payments for cancelled orders.
 - Extend automated tests to authentication, catalog, cart and asynchronous messaging, and add end-to-end tests.
 - Add email notification types beyond account confirmation.
 - Add health endpoints and pagination, filtering, and sorting; evaluate refresh tokens and Redis caching when justified.
