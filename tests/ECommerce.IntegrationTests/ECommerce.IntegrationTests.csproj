@@ -27,6 +27,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\ECommerce.Infrastructure\ECommerce.Infrastructure.csproj" />
     <ProjectReference Include="..\..\ECommerce.PaymentService\ECommerce.PaymentService.csproj" />
+    <ProjectReference Include="..\..\ECommerce.FakePaymentProvider\ECommerce.FakePaymentProvider.csproj" />
   </ItemGroup>
 
 </Project>

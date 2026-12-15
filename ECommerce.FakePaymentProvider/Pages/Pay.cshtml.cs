@@ -77,6 +77,8 @@ public class PayModel(
                     or SessionCompletionResult.AlreadyCompleted =>
                     RedirectToPage("/Pay", new { id }),
 
+                SessionCompletionResult.Expired => ShowExpired(id),
+
                 _ => throw new InvalidOperationException(
                     "Unknown session completion result.")
             };
@@ -100,6 +102,20 @@ public class PayModel(
 
             return ShowDeliveryError(id);
         }
+    }
+
+    private IActionResult ShowExpired(string id)
+    {
+        if (!LoadSession(id))
+            return NotFound();
+
+        ErrorMessage =
+            "The payment session expired before the payment was made. " +
+            "The payment was not accepted and the failure was reported.";
+
+        Response.StatusCode = StatusCodes.Status409Conflict;
+
+        return Page();
     }
 
     private IActionResult ShowDeliveryError(string id)

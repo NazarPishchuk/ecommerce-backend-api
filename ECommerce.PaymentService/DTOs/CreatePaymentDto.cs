@@ -24,6 +24,12 @@ public class CreatePaymentDto : IValidatableObject
         ErrorMessage = "Currency must contain exactly 3 letters.")]
     public string Currency { get; init; } = string.Empty;
 
+    /// <summary>
+    /// Absolute deadline of the payment (the order's reservation end).
+    /// Repeated requests must send the same value; it is never extended.
+    /// </summary>
+    public DateTimeOffset ExpiresAtUtc { get; init; }
+
     public IEnumerable<ValidationResult> Validate(
         ValidationContext validationContext)
     {
@@ -32,6 +38,13 @@ public class CreatePaymentDto : IValidatableObject
             yield return new ValidationResult(
                 "PaymentId is required.",
                 [nameof(PaymentId)]);
+        }
+
+        if (ExpiresAtUtc == default)
+        {
+            yield return new ValidationResult(
+                "ExpiresAtUtc is required.",
+                [nameof(ExpiresAtUtc)]);
         }
     }
 }

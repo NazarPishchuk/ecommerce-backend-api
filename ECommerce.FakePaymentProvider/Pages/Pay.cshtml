@@ -34,6 +34,9 @@
 
             <dt>Fake provider status</dt>
             <dd>@Model.PaymentSession.Status</dd>
+
+            <dt>Pay before (UTC)</dt>
+            <dd>@Model.PaymentSession.ExpiresAtUtc.UtcDateTime.ToString("u")</dd>
         </dl>
 
         @if (Model.ErrorMessage is not null)

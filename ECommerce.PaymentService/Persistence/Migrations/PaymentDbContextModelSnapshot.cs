@@ -40,6 +40,9 @@ namespace ECommerce.PaymentService.Persistence.Migrations
                         .HasMaxLength(3)
                         .HasColumnType("nvarchar(3)");
 
+                    b.Property<DateTimeOffset>("ExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<int>("OrderId")
                         .HasColumnType("int");
 

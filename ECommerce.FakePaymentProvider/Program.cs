@@ -10,6 +10,8 @@ builder.Services.AddOpenApi();
 
 builder.Services.AddRazorPages();
 
+builder.Services.AddSingleton(TimeProvider.System);
+
 builder.Services.AddSingleton<IPaymentSessionStore, PaymentSessionStore>();
 
 builder.Services.AddScoped<IPaymentSessionService, PaymentSessionService>();
