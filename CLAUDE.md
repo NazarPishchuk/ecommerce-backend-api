@@ -79,3 +79,5 @@ tests/
 - Use concise, professional Conventional Commits.
 - Never create commits, push changes, or merge pull requests without explicit user approval.
 - Never rewrite published Git history without explicit user approval.
+- Keep master history linear: merge pull requests with "Rebase and merge" only. Do not create merge commits or squash merges.
+- Rebase feature branches onto the latest master before merging instead of merging master into them.
