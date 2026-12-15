@@ -1,9 +1,8 @@
-﻿using ECommerce.PaymentService.Configuration;
+﻿using ECommerce.Contracts.Payments;
+using ECommerce.PaymentService.Configuration;
 using ECommerce.PaymentService.DTOs;
 using ECommerce.PaymentService.Services;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.SqlClient;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using System.Security.Cryptography;
 using System.Text;
@@ -30,54 +29,37 @@ public class PaymentController(
         if (!HasValidInternalApiKey())
             return Unauthorized();
 
-        PaymentCreationResult result;
+        var result = await paymentService.CreatePaymentAsync(
+            dto.PaymentId,
+            dto.OrderId,
+            dto.Amount,
+            dto.Currency,
+            cancellationToken);
 
-        try
+        return result.Status switch
         {
-            result = await paymentService.CreatePaymentAsync(
-                dto.OrderId,
-                dto.Amount,
-                dto.Currency,
-                cancellationToken);
-        }
-        catch (DbUpdateException ex) when (
-            ex.InnerException is SqlException { Number: 2601 or 2627 })
-        {
-            return Conflict(new
-            {
-                Error = "An active payment already exists."
-            });
-        }
+            PaymentCreationStatus.Created =>
+                CreatedAtAction(
+                    nameof(GetPayment),
+                    new { id = result.Payment!.PaymentId },
+                    result.Payment),
 
-        if (result.Status == PaymentCreationStatus.AlreadyPaid)
-        {
-            return Conflict(new
-            {
-                Error = "Order has already been paid."
-            });
-        }
+            PaymentCreationStatus.Existing =>
+                Ok(result.Payment),
 
-        if (result.Status == PaymentCreationStatus.Conflict)
-        {
-            return Conflict(new
-            {
-                Error = "Payment amount or currency does not match."
-            });
-        }
+            PaymentCreationStatus.ParametersMismatch =>
+                Conflict(new PaymentApiError(
+                    PaymentApiErrorCodes.ParametersMismatch,
+                    "A payment with this id exists with another order, amount or currency.")),
 
-        var payment = result.Payment
-            ?? throw new InvalidOperationException(
-                "Successful payment creation returned no payment.");
+            PaymentCreationStatus.OrderHasAnotherActivePayment =>
+                Conflict(new PaymentApiError(
+                    PaymentApiErrorCodes.OrderHasAnotherActivePayment,
+                    "Another payment of this order is pending or has succeeded.")),
 
-        if (result.Status == PaymentCreationStatus.Reused)
-        {
-            return Ok(payment);
-        }
-
-        return CreatedAtAction(
-            nameof(GetPayment),
-            new { id = payment.PaymentId },
-            payment);
+            _ => throw new InvalidOperationException(
+                "Unknown payment creation result.")
+        };
     }
 
     [HttpGet("{id:guid}")]

@@ -15,8 +15,45 @@ public interface IOrderRepository
         string userId,
         CancellationToken cancellationToken);
 
-    Task<Order?> GetByIdAndUserIdForUpdateAsync(
-        int id,
+    /// <summary>
+    /// Unpaid → PaymentPending with <paramref name="paymentAttemptId"/>, if the
+    /// order belongs to the user, is active and its reservation has not
+    /// expired at <paramref name="now"/>.
+    /// </summary>
+    Task<bool> TryStartPaymentAttemptAsync(
+        int orderId,
+        string userId,
+        Guid paymentAttemptId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// PaymentPending → Unpaid, only if <paramref name="paymentAttemptId"/> is
+    /// the current attempt of an active order. The reservation expiry is not
+    /// checked: a terminal failure always releases the attempt.
+    /// </summary>
+    Task<bool> TryMarkPaymentAttemptFailedAsync(
+        int orderId,
+        Guid paymentAttemptId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// PaymentPending → Paid, only if <paramref name="paymentId"/> is the
+    /// current attempt of an active order and <paramref name="amount"/>
+    /// matches its total.
+    /// </summary>
+    Task<bool> TryMarkPaymentSucceededAsync(
+        int orderId,
+        Guid paymentId,
+        decimal amount,
+        DateTimeOffset paidAtUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Sets an active, unpaid order of the user to Cancelled.
+    /// </summary>
+    Task<bool> TryCancelOrderAsync(
+        int orderId,
         string userId,
         CancellationToken cancellationToken);
 

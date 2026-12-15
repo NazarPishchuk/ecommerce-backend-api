@@ -26,6 +26,9 @@ public abstract class ApiControllerBase : ControllerBase
             ErrorType.Forbidden =>
                 StatusCode(StatusCodes.Status403Forbidden, error),
 
+            ErrorType.Unavailable =>
+                StatusCode(StatusCodes.Status503ServiceUnavailable, error),
+
             _ =>
                 StatusCode(
                     StatusCodes.Status500InternalServerError,
