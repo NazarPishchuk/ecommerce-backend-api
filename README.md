@@ -31,7 +31,7 @@ A layered REST API, RabbitMQ-backed messaging, and dedicated payment and email s
 
 This repository implements the backend of a **multi-vendor marketplace**. Customers browse a catalog contributed by independent sellers, fill one cart, and check out once; the system splits that checkout into **per-seller sub-orders**. Payment is handled by a separate service that talks to a bundled provider simulator and reports results back to the main API asynchronously.
 
-> **Intended order flow:** create an order → complete payment → reconcile the successful payment with the order → let sellers confirm and begin processing their portions. The current implementation does not yet enforce every transition in this sequence; see [Roadmap / Planned Enhancements](#roadmap).
+> **Order flow:** create an order → complete payment → reconcile the successful payment with the order → let sellers confirm and begin processing their portions. Payment-first is enforced: only unpaid orders can be cancelled and only paid orders can be confirmed. Refunds and automatic cancellation of expired orders are not implemented yet; see [Roadmap / Planned Enhancements](#roadmap).
 
 The system runs as **four .NET processes** plus four infrastructure containers:
 
@@ -93,15 +93,19 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 ### Orders and checkout
 
 - Checkout turns the whole cart into one `Order` containing one `SellerOrder` per seller, with product name and unit price **snapshotted** into order items.
-- Stock is **reserved at checkout**. Cancellation and seller rejection include stock-restoration logic; their interaction with paid orders remains under development.
-- Sellers can list, confirm or reject their own seller orders. The intended rule is that confirmation follows successful payment, but the current endpoints do not yet enforce it.
+- Stock is **reserved at checkout** for 30 minutes (`Orders:Reservation:Ttl`); paying does not extend the reservation.
+- Every order has two independent states: `Status` (fulfilment: `Pending`, `Processing`, `Rejected`, `Cancelled`) and `PaymentStatus` (`Unpaid`, `PaymentPending`, `Paid`; `PartiallyRefunded` and `Refunded` are reserved for refunds).
+- Customers can cancel only `Unpaid` orders; cancellation restores stock exactly once.
+- Sellers can list, confirm or reject their own seller orders, only after the order is `Paid`. Rejecting a paid seller order does not refund it yet.
 - Customers list and view their own orders; admins have read access to all orders.
 
 ### Payment processing
 
-- `POST /api/orders/{id}/pay` asks PaymentService for a payment and returns a provider checkout URL.
-- PaymentService reuses an existing pending payment for the same order, refuses duplicates, and applies provider results through a signed, idempotent webhook.
-- Payment outcomes travel back to the API as `payment.succeeded` / `payment.failed` events and are recorded on the order (`PaymentId`, `PaidAtUtc`).
+- `POST /api/orders/{id}/pay` returns a provider checkout URL. The API generates the payment attempt id and stores it on the order (`Unpaid` → `PaymentPending`) **before** calling PaymentService, so a retry after a timeout repeats the same attempt instead of creating a second payment.
+- PaymentService creates payments idempotently by that id and never returns a payment with another id. If the provider session could not be stored, the next request recovers it. The provider (FakePaymentProvider) is idempotent by payment id as well.
+- HTTP answers never decide the financial state on their own. A timeout, a network error or an unexpected status returns `503` and keeps the order `PaymentPending`. Only a reliable terminal failure of the current attempt returns the order to `Unpaid`: a `payment.failed` event or PaymentService reporting the attempt as failed.
+- Payment outcomes travel back to the API as `payment.succeeded` / `payment.failed` events. They are applied only to the order's current attempt and only if amount and currency match. Stale failures are ignored, duplicates have no side effects, and an unexpected success is dead-lettered for manual handling.
+- `/pay` is refused once the reservation has expired, including retries of a pending attempt.
 
 ### Email notifications
 
@@ -158,7 +162,7 @@ The client calls the main REST API. Its application and domain layers handle req
 | **Observability** | Serilog (`Serilog.AspNetCore`, console and Seq sinks) in the API with request logging; default console logging in the other services |
 | **Containerization** | Docker multi-stage builds (`sdk:10.0` → `aspnet:10.0` / `runtime:10.0`), Docker Compose with health-gated startup |
 | **API documentation** | `Microsoft.AspNetCore.OpenApi` and Swashbuckle Swagger UI in the API and PaymentService (Development environment) |
-| **Testing and automation** | GitHub Actions restores and builds in Release on pushes and pull requests to `master`; automated unit and integration testing is planned |
+| **Testing and automation** | xUnit unit tests and integration tests against a real SQL Server started with Testcontainers (Docker required); GitHub Actions restores, builds in Release and runs all tests on pushes and pull requests to `master` |
 
 ---
 
@@ -185,7 +189,7 @@ ecommerce-backend-api/
 ├── compose.yml                          # 8-service local stack
 ├── compose.ide.yml                      # optional override for running the services from an IDE
 ├── .env.example                         # required variables (copy to .env)
-├── .github/workflows/main.yml           # CI: restore + build
+├── .github/workflows/main.yml           # CI: restore + build + test
 ├── ECommerce.Api.slnx
 │
 ├── ECommerce.Api/                       # HTTP host (ASP.NET Core)
@@ -207,7 +211,11 @@ ecommerce-backend-api/
 │
 ├── ECommerce.PaymentService/            # payments API + webhook + outbox (own DB, own migrations)
 ├── ECommerce.FakePaymentProvider/       # simulated provider: sessions, Razor checkout page, webhook sender
-└── ECommerce.NotificationService/       # email consumer worker (own DB, own migrations)
+├── ECommerce.NotificationService/       # email consumer worker (own DB, own migrations)
+│
+└── tests/
+    ├── ECommerce.UnitTests/             # no database or network
+    └── ECommerce.IntegrationTests/      # SQL Server via Testcontainers
 ```
 
 | Project | Depends on | Responsibility |
@@ -495,7 +503,7 @@ Use [Main API Swagger UI](http://localhost:8080/swagger) to explore routes and t
 2. **Seller setup.** Register with `POST /api/auth/register`, confirm the email in [Mailpit](http://localhost:8025), then sign in. Create a profile with `POST /api/sellerprofiles`; replace the old Bearer token in your REST client with the returned `auth.accessToken` before calling seller-only routes such as `POST /api/products`.
 3. **Customer checkout.** Register and confirm a customer account, then sign in. Browse `GET /api/products`, add an item with `POST /api/carts/items`, and create an order with `POST /api/orders`; the `201` response contains the new order and its `id`.
 4. **Payment.** Start payment with `POST /api/orders/{id}/pay`. Open the returned `paymentUrl` on FakePaymentProvider's browser checkout page and choose **Simulate Successful Payment**. To inspect the payment directly, call PaymentService's `GET /api/payments/{id}` from a REST client with `X-Internal-Api-Key` set to your `PAYMENT_INTERNAL_API_KEY`; allow time for the API to consume the payment event, then check its logs.
-5. **Seller order confirmation (intended sequence).** After the payment succeeds and the API has processed its event, switch your REST client back to the seller JWT. Find the seller-order id with `GET /api/seller/orders`, then call `PATCH /api/seller/orders/{id}/confirm`. The code does not yet require payment before confirmation; this step follows the intended payment-first order, never a pending payment.
+5. **Seller order confirmation.** After the payment succeeds and the API has processed its event (`paymentStatus` is `Paid`), switch your REST client back to the seller JWT. Find the seller-order id with `GET /api/seller/orders`, then call `PATCH /api/seller/orders/{id}/confirm`. Confirming before the order is paid returns `409`.
 6. **Alternative scenarios.** Simulate a failed checkout and retry payment; use **Retry Sending Result** on the provider page to replay a webhook. PaymentService validates webhook signatures and handles identical replays without creating a second result.
 
 ---
@@ -521,7 +529,7 @@ Mailpit captures email by default for local development. To send real email, con
 3. Completing a session sends a webhook to PaymentService carrying `providerPaymentId`, `paymentId`, `status` (`Succeeded` or `Failed`) and `paidAt` (success only), signed with HMAC-SHA256 using `PAYMENT_WEBHOOK_SECRET`.
 4. If delivery fails, the page reports it and the result can be re-sent; the session keeps a single final result and rejects a contradicting one with `409`.
 
-Sessions live **in memory** in the provider. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling), and restarting it loses open sessions.
+Sessions live **in memory** in the provider. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling). Restarting it loses open sessions. PaymentService still holds the old `paymentUrl`, so an order whose session was lost stays `PaymentPending` until expired payment attempts are handled (planned).
 
 ### Webhook handling and asynchronous notifications
 
@@ -567,10 +575,17 @@ PaymentService validates the signature and payload, applies the conditional stat
 
 ## 🗺️ Roadmap / Planned Enhancements
 
-The intended order flow is **create → pay → reconcile payment → seller confirmation → processing**. The current implementation does not yet enforce every transition; paid-order cancellation and seller rejection rules are still being refined.
+The order flow is **create → pay → reconcile payment → seller confirmation → processing**. Known gaps of the current stage:
 
-- Complete the payment-first order lifecycle and add refund processing.
+- No automatic cancellation of expired orders yet: an expired `Unpaid` order keeps its stock until the customer cancels it, and a `PaymentPending` order whose attempt never completes cannot be cancelled.
+- A payment completed through an already open checkout page after the reservation expired is still accepted.
+- No refunds: rejecting a paid seller order keeps the money, and an unexpected `payment.succeeded` (for example for a cancelled order) is dead-lettered for manual handling.
+
+Planned:
+
+- Add refund processing (partial, per seller order).
 - Build a dedicated Delivery and Fulfillment Service for shipment processing, tracking, and delivery transitions. `Shipped` and `Delivered` statuses already exist in the domain model; the workflow is not implemented yet.
-- Add automated unit and integration tests for orders, payment idempotency, authentication, and asynchronous messaging, then run them in CI.
+- Automatically cancel expired orders and expire abandoned payment attempts.
+- Extend automated tests to authentication, catalog, cart and asynchronous messaging, and add end-to-end tests.
 - Add email notification types beyond account confirmation.
 - Add health endpoints and pagination, filtering, and sorting; evaluate refresh tokens and Redis caching when justified.
