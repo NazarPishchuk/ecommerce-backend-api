@@ -19,4 +19,10 @@ public class Payment
     public DateTime? PaidAt { get; set; }
 
     public string? PaymentUrl { get; set; }
+
+    /// <summary>
+    /// Absolute deadline sent by the caller (the order's reservation end).
+    /// No new provider session is created after it; it is never extended.
+    /// </summary>
+    public DateTimeOffset ExpiresAtUtc { get; set; }
 }

@@ -300,4 +300,40 @@ public sealed class OrderPaymentTests(SqlServerFixture sqlServer)
         Assert.Equal(ErrorType.NotFound, result.Error!.Type);
         Assert.Equal(OrderPaymentStatus.Unpaid, (await Host.GetOrderAsync(orderId)).PaymentStatus);
     }
+
+    [Fact]
+    public async Task Pay_SendsTheReservationDeadline_AndRetriesNeverExtendIt()
+    {
+        var (shop, orderId) = await Host.CreateOrderAsync();
+        var order = await Host.GetOrderAsync(orderId);
+
+        await Host.PayAsync(orderId, shop.CustomerId);
+        Host.Clock.Advance(TimeSpan.FromMinutes(10));
+        await Host.PayAsync(orderId, shop.CustomerId);
+
+        Assert.Equal(2, Gateway.Requests.Count);
+        Assert.All(Gateway.Requests, request =>
+            Assert.Equal(order.ReservationExpiresAtUtc, request.ExpiresAtUtc));
+        Assert.Equal(
+            order.ReservationExpiresAtUtc,
+            (await Host.GetOrderAsync(orderId)).ReservationExpiresAtUtc);
+    }
+
+    [Fact]
+    public async Task Pay_GatewayReportsExpired_IsReservationExpiredAndKeepsTheAttempt()
+    {
+        var (shop, orderId) = await Host.CreateOrderAsync();
+        Gateway.RespondWith(new PaymentGatewayResult.Expired());
+
+        var result = await Host.PayAsync(orderId, shop.CustomerId);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal("Order.ReservationExpired", result.Error!.Code);
+        Assert.Equal(ErrorType.Conflict, result.Error.Type);
+
+        var order = await Host.GetOrderAsync(orderId);
+        Assert.Equal(OrderStatus.Pending, order.Status);
+        Assert.Equal(OrderPaymentStatus.PaymentPending, order.PaymentStatus);
+        Assert.Equal(Assert.Single(Gateway.Requests).PaymentId, order.PaymentAttemptId);
+    }
 }

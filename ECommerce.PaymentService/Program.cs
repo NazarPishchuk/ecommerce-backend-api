@@ -23,6 +23,8 @@ builder.Services.AddControllers()
 
 builder.Services.AddScoped<PaymentWebhookService>();
 
+builder.Services.AddSingleton(TimeProvider.System);
+
 builder.Services.AddHostedService<OutboxProcessor>();
 
 builder.Services

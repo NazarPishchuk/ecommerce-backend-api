@@ -34,6 +34,7 @@ public class PaymentController(
             dto.OrderId,
             dto.Amount,
             dto.Currency,
+            dto.ExpiresAtUtc,
             cancellationToken);
 
         return result.Status switch
@@ -56,6 +57,11 @@ public class PaymentController(
                 Conflict(new PaymentApiError(
                     PaymentApiErrorCodes.OrderHasAnotherActivePayment,
                     "Another payment of this order is pending or has succeeded.")),
+
+            PaymentCreationStatus.Expired =>
+                Conflict(new PaymentApiError(
+                    PaymentApiErrorCodes.Expired,
+                    "The payment deadline has passed. No payment session is available.")),
 
             _ => throw new InvalidOperationException(
                 "Unknown payment creation result.")

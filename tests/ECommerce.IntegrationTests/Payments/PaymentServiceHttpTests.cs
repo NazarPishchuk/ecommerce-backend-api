@@ -45,8 +45,14 @@ public sealed class PaymentServiceHttpTests(SqlServerFixture sqlServer) : IAsync
     private static PaymentGatewayRequest Request(
         Guid? paymentId = null,
         int orderId = 1,
-        decimal amount = 30m) =>
-        new(paymentId ?? Guid.NewGuid(), orderId, amount, "EUR");
+        decimal amount = 30m,
+        DateTimeOffset? expiresAtUtc = null) =>
+        new(
+            paymentId ?? Guid.NewGuid(),
+            orderId,
+            amount,
+            "EUR",
+            expiresAtUtc ?? DateTimeOffset.UtcNow.AddMinutes(30));
 
     private async Task SetStatusAsync(Guid paymentId, PaymentStatus status)
     {
@@ -114,6 +120,32 @@ public sealed class PaymentServiceHttpTests(SqlServerFixture sqlServer) : IAsync
         var result = await client.CreatePaymentAsync(request, CancellationToken.None);
 
         Assert.IsType(expected, result);
+    }
+
+    [Fact]
+    public async Task PassedDeadline_IsReportedAsExpired()
+    {
+        var request = Request(expiresAtUtc: DateTimeOffset.UtcNow.AddSeconds(-1));
+
+        var result = await CreateClient().CreatePaymentAsync(request, CancellationToken.None);
+
+        Assert.IsType<PaymentGatewayResult.Expired>(result);
+        Assert.Equal(0, _provider.Calls);
+    }
+
+    [Fact]
+    public async Task SameIdWithOtherDeadline_IsRejectedAsParametersMismatch()
+    {
+        var client = CreateClient();
+        var request = Request();
+        await client.CreatePaymentAsync(request, CancellationToken.None);
+
+        var result = await client.CreatePaymentAsync(
+            request with { ExpiresAtUtc = request.ExpiresAtUtc.AddMinutes(30) },
+            CancellationToken.None);
+
+        var rejected = Assert.IsType<PaymentGatewayResult.Rejected>(result);
+        Assert.Equal(PaymentApiErrorCodes.ParametersMismatch, rejected.Code);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 ﻿using ECommerce.FakePaymentProvider.DTOs;
+using ECommerce.FakePaymentProvider.Entities;
 using ECommerce.FakePaymentProvider.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -15,15 +16,26 @@ public class PaymentsController(
     {
         var result = paymentSessionService.CreateSession(dto);
 
-        if (result is null)
+        return result.Status switch
         {
-            return Conflict(new
-            {
-                Error =
-                    "PaymentId already exists with another amount or currency."
-            });
-        }
+            SessionCreationStatus.Created =>
+                Created(result.Session!.PaymentUrl, result.Session),
 
-        return Created(result.PaymentUrl, result);
+            SessionCreationStatus.Existing =>
+                Ok(result.Session),
+
+            SessionCreationStatus.Expired =>
+                Conflict(new ProviderError(
+                    ProviderErrorCodes.SessionExpired,
+                    "The payment deadline has passed; no session was created.")),
+
+            SessionCreationStatus.ParametersMismatch =>
+                Conflict(new ProviderError(
+                    ProviderErrorCodes.ParametersMismatch,
+                    "PaymentId already exists with another amount, currency or deadline.")),
+
+            _ => throw new InvalidOperationException(
+                "Unknown session creation result.")
+        };
     }
 }

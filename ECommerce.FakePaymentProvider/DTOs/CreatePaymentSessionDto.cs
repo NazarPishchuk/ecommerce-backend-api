@@ -15,6 +15,11 @@ public record CreatePaymentSessionDto : IValidatableObject
     [RegularExpression(@"^[A-Za-z]{3}$")]
     public string Currency { get; init; } = string.Empty;
 
+    /// <summary>
+    /// Absolute deadline after which the payment cannot succeed.
+    /// </summary>
+    public DateTimeOffset ExpiresAtUtc { get; init; }
+
     public IEnumerable<ValidationResult> Validate(
         ValidationContext validationContext)
     {
@@ -24,6 +29,12 @@ public record CreatePaymentSessionDto : IValidatableObject
                 "PaymentId is required.",
                 [nameof(PaymentId)]);
         }
+
+        if (ExpiresAtUtc == default)
+        {
+            yield return new ValidationResult(
+                "ExpiresAtUtc is required.",
+                [nameof(ExpiresAtUtc)]);
+        }
     }
 }
-

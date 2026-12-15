@@ -1,10 +1,15 @@
 namespace ECommerce.Application.Payments;
 
+/// <param name="ExpiresAtUtc">
+/// The order's reservation deadline. The payment service and the provider
+/// enforce this same absolute deadline; it is never recalculated.
+/// </param>
 public sealed record PaymentGatewayRequest(
     Guid PaymentId,
     int OrderId,
     decimal Amount,
-    string Currency);
+    string Currency,
+    DateTimeOffset ExpiresAtUtc);
 
 /// <summary>
 /// Outcome of asking the payment service to create (or return) one payment
@@ -37,6 +42,12 @@ public abstract record PaymentGatewayResult
     /// </summary>
     public sealed record Rejected(
         string Code) : PaymentGatewayResult;
+
+    /// <summary>
+    /// The payment deadline has passed: no payment session is available for
+    /// the attempt. The attempt's own state is not changed by this answer.
+    /// </summary>
+    public sealed record Expired : PaymentGatewayResult;
 
     /// <summary>
     /// Timeout, network error, unexpected status code or body. The result of

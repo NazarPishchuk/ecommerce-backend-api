@@ -9,6 +9,7 @@ public interface IPaymentService
         int orderId,
         decimal amount,
         string currency,
+        DateTimeOffset expiresAtUtc,
         CancellationToken cancellationToken = default);
 
     Task<GetPaymentDto?> GetPaymentAsync(

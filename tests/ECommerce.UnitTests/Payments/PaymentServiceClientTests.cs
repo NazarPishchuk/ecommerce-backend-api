@@ -9,8 +9,11 @@ namespace ECommerce.UnitTests.Payments;
 
 public sealed class PaymentServiceClientTests
 {
+    private static readonly DateTimeOffset Deadline =
+        new(2026, 12, 15, 10, 30, 0, 123, TimeSpan.Zero);
+
     private static readonly PaymentGatewayRequest Request =
-        new(Guid.NewGuid(), 42, 99.90m, "EUR");
+        new(Guid.NewGuid(), 42, 99.90m, "EUR", Deadline.AddTicks(4567));
 
     private static Task<PaymentGatewayResult> SendAsync(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond,
@@ -198,6 +201,22 @@ public sealed class PaymentServiceClientTests
         Assert.Contains("\"orderId\":42", body);
         Assert.Contains("\"amount\":99.90", body);
         Assert.Contains("\"currency\":\"EUR\"", body);
+
+        // The absolute deadline is sent exactly, to the tick.
+        using var json = System.Text.Json.JsonDocument.Parse(body!);
+        Assert.Equal(
+            Request.ExpiresAtUtc,
+            json.RootElement.GetProperty("expiresAtUtc").GetDateTimeOffset());
+    }
+
+    [Fact]
+    public async Task ConflictExpired_IsExpired()
+    {
+        var result = await RespondAsync(
+            HttpStatusCode.Conflict,
+            $$"""{"code":"{{PaymentApiErrorCodes.Expired}}","error":"..."}""");
+
+        Assert.IsType<PaymentGatewayResult.Expired>(result);
     }
 
     private sealed class StubHandler(
