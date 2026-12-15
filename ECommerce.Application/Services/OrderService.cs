@@ -257,51 +257,151 @@ public class OrderService(
             return Result.Failure(cancelNotAllowed);
         }
 
-        // The conditional update of the order row comes first: it locks the
-        // row until commit, so a concurrent payment start or a second cancel
-        // waits and then finds the order no longer unpaid and pending.
-        // Leaving without commit rolls everything back.
+        var outcome = await CancelReservedOrderAsync(
+            order,
+            () => orderRepository.TryCancelOrderAsync(
+                id,
+                userId,
+                cancellationToken),
+            cancellationToken);
+
+        return outcome switch
+        {
+            CancelOutcome.Cancelled => Result.Success(),
+
+            CancelOutcome.SellerOrderNotPending => Result.Failure(
+                SellerOrderNotPendingError),
+
+            _ => Result.Failure(cancelNotAllowed)
+        };
+    }
+
+    public Task<IReadOnlyList<ExpiredOrderRef>> GetExpiredOrdersPageAsync(
+        DateTimeOffset now,
+        ExpiredOrderRef? after,
+        int take,
+        CancellationToken cancellationToken)
+    {
+        return orderRepository.GetExpiredOrdersPageAsync(
+            now,
+            now - reservationOptions.PaymentPendingGracePeriod,
+            after,
+            take,
+            cancellationToken);
+    }
+
+    public async Task<Result<ExpiredOrderCancellation>> CancelExpiredAsync(
+        int orderId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var order = await orderRepository.GetByIdAsync(
+            orderId,
+            cancellationToken);
+
+        if (order is null)
+        {
+            return Result<ExpiredOrderCancellation>.Failure(new Error(
+                "Order.NotFound",
+                ErrorType.NotFound,
+                "Order with this id was not found."));
+        }
+
+        // Unpaid and PaymentPending orders are both cancelled; the payment
+        // status and the current attempt are kept, so a late payment event
+        // can still be matched to the attempt.
+        var outcome = await CancelReservedOrderAsync(
+            order,
+            () => orderRepository.TryCancelExpiredOrderAsync(
+                orderId,
+                now,
+                now - reservationOptions.PaymentPendingGracePeriod,
+                cancellationToken),
+            cancellationToken);
+
+        if (outcome == CancelOutcome.SellerOrderNotPending)
+        {
+            return Result<ExpiredOrderCancellation>.Failure(
+                SellerOrderNotPendingError);
+        }
+
+        if (outcome != CancelOutcome.Cancelled)
+        {
+            return Result<ExpiredOrderCancellation>.Failure(new Error(
+                "Order.CancelNotAllowed",
+                ErrorType.Conflict,
+                "The order is no longer pending, not expired yet or already paid."));
+        }
+
+        var cancelled = await orderRepository.GetByIdAsync(
+            orderId,
+            cancellationToken);
+
+        return Result<ExpiredOrderCancellation>.Success(
+            new ExpiredOrderCancellation(
+                orderId,
+                order.ReservationExpiresAtUtc,
+                cancelled?.PaymentStatus ?? order.PaymentStatus,
+                cancelled?.PaymentAttemptId ?? order.PaymentAttemptId));
+    }
+
+    private enum CancelOutcome
+    {
+        Cancelled,
+        OrderNotCancellable,
+        SellerOrderNotPending
+    }
+
+    private static readonly Error SellerOrderNotPendingError = new(
+        "SellerOrder.Conflict",
+        ErrorType.Conflict,
+        "At least one seller order is no longer pending.");
+
+    /// <summary>
+    /// Cancels a reserved order in one transaction: the conditional update
+    /// of the order row (<paramref name="tryCancelOrder"/>) comes first and
+    /// locks the row until commit, so a concurrent payment start, payment
+    /// event or second cancel waits and then no longer matches. Only the
+    /// winner cancels the seller orders and returns the stock, once. Stock
+    /// is returned per product in ascending id order. Leaving without
+    /// commit rolls everything back.
+    /// </summary>
+    private async Task<CancelOutcome> CancelReservedOrderAsync(
+        Order order,
+        Func<Task<bool>> tryCancelOrder,
+        CancellationToken cancellationToken)
+    {
         await using var transaction = await unitOfWork.BeginTransactionAsync(
             cancellationToken);
 
-        var orderCancelled = await orderRepository.TryCancelOrderAsync(
-            id,
-            userId,
-            cancellationToken);
-
-        if (!orderCancelled)
+        if (!await tryCancelOrder())
         {
-            return Result.Failure(cancelNotAllowed);
+            return CancelOutcome.OrderNotCancellable;
         }
 
-        var cancelled =
-            await orderRepository.TryCancelSellerOrdersAsync(
-                id,
-                userId,
+        if (!await orderRepository.TryCancelSellerOrdersAsync(
+                order.Id,
+                cancellationToken))
+        {
+            return CancelOutcome.SellerOrderNotPending;
+        }
+
+        var stockToReturn = order.SellerOrders
+            .SelectMany(sellerOrder => sellerOrder.OrderItems)
+            .GroupBy(item => item.ProductId)
+            .OrderBy(group => group.Key);
+
+        foreach (var product in stockToReturn)
+        {
+            await productRepository.IncreaseStockAsync(
+                product.Key,
+                product.Sum(item => item.Quantity),
                 cancellationToken);
-
-        if (!cancelled)
-        {
-            return Result.Failure(new Error(
-                "SellerOrder.Conflict",
-                ErrorType.Conflict,
-                "At least one seller order is no longer pending."));
-        }
-
-        foreach (var sellerOrder in order.SellerOrders)
-        {
-            foreach(var orderItem in sellerOrder.OrderItems)
-            {
-                await productRepository.IncreaseStockAsync(
-                    orderItem.ProductId, 
-                    orderItem.Quantity,
-                    cancellationToken);
-            }
         }
 
         await transaction.CommitAsync(cancellationToken);
 
-        return Result.Success();
+        return CancelOutcome.Cancelled;
     }
 
     public async Task<Result<IReadOnlyList<GetSellerOrderListDto>>> GetMineSellerOrdersAsync(

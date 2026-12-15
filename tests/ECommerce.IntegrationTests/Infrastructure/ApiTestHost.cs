@@ -5,12 +5,15 @@ using ECommerce.Application.Results;
 using ECommerce.Application.Services;
 using ECommerce.Contracts.Messaging;
 using ECommerce.Domain.Entities;
+using ECommerce.Domain.Enums;
 using ECommerce.Infrastructure.Identity;
 using ECommerce.Infrastructure.Messaging.Payments;
+using ECommerce.Infrastructure.Orders;
 using ECommerce.Infrastructure.Persistence;
 using ECommerce.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 namespace ECommerce.IntegrationTests.Infrastructure;
@@ -28,12 +31,14 @@ public sealed class ApiTestHost : IAsyncDisposable
         ServiceProvider services,
         FakePaymentGateway gateway,
         FakeTimeProvider time,
-        OrderReservationOptions reservation)
+        OrderReservationOptions reservation,
+        StockFaults stockFaults)
     {
         _services = services;
         PaymentGateway = gateway;
         Clock = time;
         Reservation = reservation;
+        StockFaults = stockFaults;
     }
 
     /// <summary>
@@ -46,6 +51,11 @@ public sealed class ApiTestHost : IAsyncDisposable
 
     public OrderReservationOptions Reservation { get; }
 
+    /// <summary>
+    /// Faults applied to every stock return (see <see cref="FaultyProductRepository"/>).
+    /// </summary>
+    public StockFaults StockFaults { get; }
+
     public static async Task<ApiTestHost> CreateAsync(
         string connectionString,
         Action<IServiceCollection>? configure = null)
@@ -53,6 +63,7 @@ public sealed class ApiTestHost : IAsyncDisposable
         var gateway = new FakePaymentGateway();
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var reservation = new OrderReservationOptions();
+        var stockFaults = new StockFaults();
 
         var services = new ServiceCollection();
 
@@ -62,7 +73,10 @@ public sealed class ApiTestHost : IAsyncDisposable
         services.AddScoped<IUnitOfWork>(sp =>
             sp.GetRequiredService<ECommerceDbContext>());
         services.AddScoped<ICartRepository, CartRepository>();
-        services.AddScoped<IProductRepository, ProductRepository>();
+        services.AddSingleton(stockFaults);
+        services.AddScoped<IProductRepository>(sp => new FaultyProductRepository(
+            new ProductRepository(sp.GetRequiredService<ECommerceDbContext>()),
+            stockFaults));
         services.AddScoped<ISellerProfileRepository, SellerProfileRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
         services.AddScoped<IOrderService, OrderService>();
@@ -84,7 +98,73 @@ public sealed class ApiTestHost : IAsyncDisposable
                 .Database.MigrateAsync();
         }
 
-        return new ApiTestHost(provider, gateway, time, reservation);
+        return new ApiTestHost(provider, gateway, time, reservation, stockFaults);
+    }
+
+    /// <summary>
+    /// A cancellation worker on this host's services and clock. Tests run
+    /// one cycle at a time with <see cref="ExpiredOrderCancellationWorker.CancelExpiredOrdersAsync"/>.
+    /// </summary>
+    public ExpiredOrderCancellationWorker CreateExpirationWorker(int batchSize = 100)
+    {
+        return new ExpiredOrderCancellationWorker(
+            _services.GetRequiredService<IServiceScopeFactory>(),
+            Clock,
+            new ExpiredOrderCancellationOptions { BatchSize = batchSize },
+            NullLogger<ExpiredOrderCancellationWorker>.Instance);
+    }
+
+    public Task<Result<ExpiredOrderCancellation>> CancelExpiredAsync(
+        int orderId,
+        DateTimeOffset now)
+    {
+        return RunAsync<IOrderService, Result<ExpiredOrderCancellation>>(
+            service => service.CancelExpiredAsync(
+                orderId,
+                now,
+                CancellationToken.None));
+    }
+
+    public Task<Result> CancelAsync(int orderId, string userId)
+    {
+        return RunAsync<IOrderService, Result>(service =>
+            service.CancelAsync(orderId, userId, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// Moves the clock a day forward and runs one worker cycle, so no order
+    /// left by earlier tests of the class is expired afterwards. Clears
+    /// <see cref="StockFaults"/>, including the stock returns of the drain.
+    /// </summary>
+    public async Task DrainExpiredOrdersAsync()
+    {
+        Clock.Advance(TimeSpan.FromDays(1));
+
+        var cycle = await CreateExpirationWorker()
+            .CancelExpiredOrdersAsync(CancellationToken.None);
+
+        Assert.Equal(0, cycle.Failed);
+        StockFaults.Reset();
+    }
+
+    public Task SetReservationExpiresAtAsync(
+        int orderId,
+        DateTimeOffset reservationExpiresAtUtc)
+    {
+        return QueryAsync(db => db.Orders
+            .Where(order => order.Id == orderId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(
+                order => order.ReservationExpiresAtUtc,
+                reservationExpiresAtUtc)));
+    }
+
+    public Task<IReadOnlyList<SellerOrderStatus>> GetSellerOrderStatusesAsync(int orderId)
+    {
+        return QueryAsync<IReadOnlyList<SellerOrderStatus>>(async db => await db.SellerOrders
+            .AsNoTracking()
+            .Where(sellerOrder => sellerOrder.OrderId == orderId)
+            .Select(sellerOrder => sellerOrder.Status)
+            .ToListAsync());
     }
 
     public async Task<T> RunAsync<TService, T>(
@@ -188,6 +268,89 @@ public sealed class ApiTestHost : IAsyncDisposable
                 product.Id,
                 price * cartQuantity);
         });
+    }
+
+    /// <summary>
+    /// Creates one seller with one product (stock <paramref name="stock"/>)
+    /// per entry of <paramref name="cartQuantities"/> and checks out one
+    /// cart that holds all of them, so the order has one seller order per
+    /// seller. Products are created in the given order (ascending ids).
+    /// </summary>
+    public async Task<(string CustomerId, int[] ProductIds, int OrderId)> CreateMultiSellerOrderAsync(
+        int stock,
+        params int[] cartQuantities)
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+
+        var (customerId, productIds) = await QueryAsync(async db =>
+        {
+            var customer = NewUser($"customer-{suffix}");
+            db.Users.Add(customer);
+
+            var category = new Category
+            {
+                Name = $"Category {suffix}",
+                NormalizedName = $"CATEGORY {suffix}".ToUpperInvariant()
+            };
+            db.Add(category);
+
+            var cart = new Cart { UserId = customer.Id };
+            db.Add(cart);
+
+            var products = new List<Product>();
+
+            for (var i = 0; i < cartQuantities.Length; i++)
+            {
+                var seller = NewUser($"seller-{i}-{suffix}");
+                db.Users.Add(seller);
+
+                var product = new Product
+                {
+                    Name = $"Product {i} {suffix[..8]}",
+                    Description = "Test product",
+                    Price = 10m,
+                    Quantity = stock,
+                    Category = category,
+                    SellerProfile = new SellerProfile
+                    {
+                        UserId = seller.Id,
+                        StoreName = $"Store {i} {suffix[..8]}",
+                        Description = "Test store",
+                        CreatedAt = DateTime.UtcNow
+                    },
+                    IsActive = true
+                };
+
+                products.Add(product);
+                db.Add(product);
+
+                // Saved one by one, so the ids follow the given order.
+                await db.SaveChangesAsync();
+
+                cart.CartItems.Add(new CartItem
+                {
+                    Product = product,
+                    Quantity = cartQuantities[i]
+                });
+            }
+
+            await db.SaveChangesAsync();
+
+            return (customer.Id, products.Select(product => product.Id).ToArray());
+        });
+
+        var orderId = await RunAsync<IOrderService, int>(async service =>
+        {
+            var checkout = await service.CheckoutAsync(
+                customerId,
+                CancellationToken.None);
+
+            Assert.True(checkout.IsSuccess, checkout.Error?.Message);
+
+            return checkout.Value!.Id;
+        });
+
+        return (customerId, productIds, orderId);
     }
 
     /// <summary>Seeds a shop and checks the customer's cart out.</summary>

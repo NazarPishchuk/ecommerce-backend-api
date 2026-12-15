@@ -7,6 +7,7 @@ using ECommerce.Infrastructure.Authentication;
 using ECommerce.Infrastructure.Identity;
 using ECommerce.Infrastructure.Messaging;
 using ECommerce.Infrastructure.Messaging.Payments;
+using ECommerce.Infrastructure.Orders;
 using ECommerce.Infrastructure.Payments;
 using ECommerce.Infrastructure.Persistence;
 using ECommerce.Infrastructure.Persistence.Outbox;
@@ -196,7 +197,25 @@ var orderReservationOptions = builder.Configuration
 if (orderReservationOptions.Ttl <= TimeSpan.Zero)
     throw new InvalidOperationException("Order reservation TTL must be positive.");
 
+if (orderReservationOptions.PaymentPendingGracePeriod < TimeSpan.Zero)
+    throw new InvalidOperationException("Order payment pending grace period must not be negative.");
+
 builder.Services.AddSingleton(orderReservationOptions);
+
+var expiredOrderCancellationOptions = builder.Configuration
+    .GetSection(ExpiredOrderCancellationOptions.SectionName)
+    .Get<ExpiredOrderCancellationOptions>()
+    ?? new ExpiredOrderCancellationOptions();
+
+if (expiredOrderCancellationOptions.PollingInterval <= TimeSpan.Zero)
+    throw new InvalidOperationException("Expired order polling interval must be positive.");
+
+if (expiredOrderCancellationOptions.BatchSize is < 1 or > 1000)
+    throw new InvalidOperationException("Expired order batch size must be between 1 and 1000.");
+
+builder.Services.AddSingleton(expiredOrderCancellationOptions);
+
+builder.Services.AddHostedService<ExpiredOrderCancellationWorker>();
 
 
 builder.Services.Configure<JwtOptions>(

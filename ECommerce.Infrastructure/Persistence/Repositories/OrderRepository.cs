@@ -1,4 +1,6 @@
-﻿using ECommerce.Application.Interfaces;
+﻿using System.Linq.Expressions;
+using ECommerce.Application.Interfaces;
+using ECommerce.Application.Orders;
 using ECommerce.Domain.Entities;
 using ECommerce.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
@@ -59,7 +61,6 @@ public class OrderRepository(
         var affectedRows = await dbContext.Orders
             .Where(order =>
                 order.Id == orderId &&
-                order.Status == OrderStatus.Pending &&
                 order.PaymentStatus == OrderPaymentStatus.PaymentPending &&
                 order.PaymentAttemptId == paymentAttemptId)
             .ExecuteUpdateAsync(
@@ -136,15 +137,81 @@ public class OrderRepository(
             .ToListAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// The expiry rule shared by the page query and the conditional update:
+    /// an active order that is unpaid at its deadline, or has a payment in
+    /// progress at its deadline plus the grace period (passed in as
+    /// <paramref name="paymentPendingCutoff"/>).
+    /// </summary>
+    private static Expression<Func<Order, bool>> IsExpired(
+        DateTimeOffset now,
+        DateTimeOffset paymentPendingCutoff)
+    {
+        return order =>
+            order.Status == OrderStatus.Pending &&
+            ((order.PaymentStatus == OrderPaymentStatus.Unpaid &&
+              order.ReservationExpiresAtUtc <= now) ||
+             (order.PaymentStatus == OrderPaymentStatus.PaymentPending &&
+              order.ReservationExpiresAtUtc <= paymentPendingCutoff));
+    }
+
+    public async Task<IReadOnlyList<ExpiredOrderRef>> GetExpiredOrdersPageAsync(
+        DateTimeOffset now,
+        DateTimeOffset paymentPendingCutoff,
+        ExpiredOrderRef? after,
+        int take,
+        CancellationToken cancellationToken)
+    {
+        var query = dbContext.Orders
+            .AsNoTracking()
+            .Where(IsExpired(now, paymentPendingCutoff));
+
+        if (after is not null)
+        {
+            var afterDeadline = after.ReservationExpiresAtUtc;
+            var afterId = after.OrderId;
+
+            query = query.Where(order =>
+                order.ReservationExpiresAtUtc > afterDeadline ||
+                (order.ReservationExpiresAtUtc == afterDeadline &&
+                 order.Id > afterId));
+        }
+
+        return await query
+            .OrderBy(order => order.ReservationExpiresAtUtc)
+            .ThenBy(order => order.Id)
+            .Take(take)
+            .Select(order => new ExpiredOrderRef(
+                order.Id,
+                order.ReservationExpiresAtUtc))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<bool> TryCancelExpiredOrderAsync(
+        int orderId,
+        DateTimeOffset now,
+        DateTimeOffset paymentPendingCutoff,
+        CancellationToken cancellationToken)
+    {
+        var affectedRows = await dbContext.Orders
+            .Where(order => order.Id == orderId)
+            .Where(IsExpired(now, paymentPendingCutoff))
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    order => order.Status,
+                    OrderStatus.Cancelled),
+                cancellationToken);
+
+        return affectedRows == 1;
+    }
+
     public async Task<bool> TryCancelSellerOrdersAsync(
         int orderId,
-        string userId,
         CancellationToken cancellationToken)
     {
         var affectedRows = await dbContext.SellerOrders
             .Where(x =>
                 x.OrderId == orderId &&
-                x.Order.UserId == userId &&
                 x.Status == SellerOrderStatus.Pending &&
                 !dbContext.SellerOrders.Any(sellerOrder =>
                     sellerOrder.OrderId == orderId &&
