@@ -31,3 +31,8 @@ jobs:
 
       - name: Build
         run: dotnet build --no-restore --configuration Release
+
+      # Integration tests start SQL Server with Testcontainers; the Docker
+      # engine of the ubuntu-latest runner is used directly.
+      - name: Test
+        run: dotnet test --no-build --configuration Release --logger "console;verbosity=normal"
