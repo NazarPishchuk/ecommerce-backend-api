@@ -5,9 +5,9 @@ namespace ECommerce.PaymentService.Services;
 public enum PaymentCreationStatus
 {
     Created,
-    AlreadyPaid,
-    Reused,
-    Conflict
+    Existing,
+    ParametersMismatch,
+    OrderHasAnotherActivePayment
 }
 
 public sealed record PaymentCreationResult(
