@@ -3,6 +3,7 @@ using ECommerce.Application.DTOs.Orders.Admin;
 using ECommerce.Application.DTOs.Orders.Customer;
 using ECommerce.Application.DTOs.Orders.Seller;
 using ECommerce.Application.Interfaces;
+using ECommerce.Application.Orders;
 using ECommerce.Application.Results;
 using ECommerce.Domain.Entities;
 using ECommerce.Domain.Enums;
@@ -15,7 +16,9 @@ public class OrderService(
     IUnitOfWork unitOfWork,
     IProductRepository productRepository,
     IOrderRepository orderRepository,
-    IMapper mapper) : IOrderService
+    IMapper mapper,
+    TimeProvider timeProvider,
+    OrderReservationOptions reservationOptions) : IOrderService
 {
     public async Task<Result<GetOrderDto>> CheckoutAsync(
         string userId,
@@ -74,11 +77,15 @@ public class OrderService(
             .ToList();
 
         //creating the main order
+        var now = timeProvider.GetUtcNow();
+
         var order = new Order
         {
             UserId = userId,
             Status = OrderStatus.Pending,
-            CreatedAt = DateTimeOffset.UtcNow,
+            PaymentStatus = OrderPaymentStatus.Unpaid,
+            CreatedAt = now,
+            ReservationExpiresAtUtc = now + reservationOptions.Ttl,
             TotalAmount = 0,
         };
 
@@ -226,7 +233,7 @@ public class OrderService(
         string userId,
         CancellationToken cancellationToken)
     {
-        var order = await orderRepository.GetByIdAndUserIdForUpdateAsync(
+        var order = await orderRepository.GetByIdAndUserIdAsync(
             id,
             userId,
             cancellationToken);
@@ -239,8 +246,33 @@ public class OrderService(
                 "Order with this id was not found."));
         }
 
+        var cancelNotAllowed = new Error(
+            "Order.CancelNotAllowed",
+            ErrorType.Conflict,
+            "Only pending orders that are not paid and have no payment in progress can be cancelled.");
+
+        if (order.Status != OrderStatus.Pending ||
+            order.PaymentStatus != OrderPaymentStatus.Unpaid)
+        {
+            return Result.Failure(cancelNotAllowed);
+        }
+
+        // The conditional update of the order row comes first: it locks the
+        // row until commit, so a concurrent payment start or a second cancel
+        // waits and then finds the order no longer unpaid and pending.
+        // Leaving without commit rolls everything back.
         await using var transaction = await unitOfWork.BeginTransactionAsync(
             cancellationToken);
+
+        var orderCancelled = await orderRepository.TryCancelOrderAsync(
+            id,
+            userId,
+            cancellationToken);
+
+        if (!orderCancelled)
+        {
+            return Result.Failure(cancelNotAllowed);
+        }
 
         var cancelled =
             await orderRepository.TryCancelSellerOrdersAsync(
@@ -256,8 +288,6 @@ public class OrderService(
                 "At least one seller order is no longer pending."));
         }
 
-        order.Status = OrderStatus.Cancelled;
-
         foreach (var sellerOrder in order.SellerOrders)
         {
             foreach(var orderItem in sellerOrder.OrderItems)
@@ -268,8 +298,6 @@ public class OrderService(
                     cancellationToken);
             }
         }
-
-        await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);
 
@@ -335,8 +363,7 @@ public class OrderService(
                 "Seller order with this id was not found."));
         }
 
-        if (sellerOrder.Order.PaymentId is null ||
-            sellerOrder.Order.PaidAtUtc is null)
+        if (sellerOrder.Order.PaymentStatus != OrderPaymentStatus.Paid)
         {
             return Result.Failure(new Error(
                 "SellerOrder.PaymentRequired",
@@ -399,8 +426,7 @@ public class OrderService(
                 "Seller order with this id was not found."));
         }
 
-        if (sellerOrder.Order.PaymentId is null ||
-            sellerOrder.Order.PaidAtUtc is null)
+        if (sellerOrder.Order.PaymentStatus != OrderPaymentStatus.Paid)
         {
             return Result.Failure(new Error(
                 "SellerOrder.PaymentRequired",

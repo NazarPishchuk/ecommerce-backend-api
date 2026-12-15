@@ -1,5 +1,4 @@
-﻿using ECommerce.Api.Services;
-using ECommerce.Application.DTOs.Orders.Customer;
+﻿using ECommerce.Application.DTOs.Orders.Customer;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Authorization;
 using Microsoft.AspNetCore.Authorization;
