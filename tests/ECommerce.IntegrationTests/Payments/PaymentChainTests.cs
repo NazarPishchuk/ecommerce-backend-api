@@ -7,11 +7,13 @@ using ECommerce.FakePaymentProvider.Entities;
 using ECommerce.Infrastructure.Messaging.Payments;
 using ECommerce.Infrastructure.Payments;
 using ECommerce.IntegrationTests.Infrastructure;
+using ECommerce.PaymentService.Configuration;
 using ECommerce.PaymentService.Domain;
 using ECommerce.PaymentService.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using ProviderClient = ECommerce.PaymentService.Providers.FakePaymentProvider;
 
@@ -48,6 +50,7 @@ public sealed class PaymentChainTests(SqlServerFixture sqlServer) : IAsyncLifeti
             sqlServer.CreateConnectionString("PaymentChainPayments"),
             new ProviderClient(
                 _provider.CreateClient(),
+                Options.Create(new FakePaymentProviderOptions { ApiKey = PaymentServiceFactory.ProviderApiKey }),
                 NullLogger<ProviderClient>.Instance),
             _paymentClock);
 

@@ -34,6 +34,9 @@ builder.Services
     .Validate(
         options => !string.IsNullOrWhiteSpace(options.WebhookSecret),
         "Fake payment provider webhook secret is required.")
+    .Validate(
+        options => options.ApiKey is { Length: >= FakePaymentProviderOptions.MinimumApiKeyLength },
+        "FakePaymentProvider:ApiKey must be at least 32 characters.")
     .ValidateOnStart();
 
 builder.Services.AddDbContext<PaymentDbContext>(options =>
@@ -43,6 +46,8 @@ builder.Services.AddDbContext<PaymentDbContext>(options =>
 builder.Services.AddScoped<IPaymentProvider, FakePaymentProvider>();
 
 builder.Services.AddScoped<IPaymentService, PaymentService>();
+
+builder.Services.AddScoped<IRefundService, RefundService>();
 
 builder.Services.AddHttpClient<
     IPaymentProvider,
