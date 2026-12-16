@@ -139,6 +139,7 @@ services:
       FakePaymentProvider__PublicBaseUrl: ${PUBLIC_FAKE_PAYMENT_URL:-http://localhost:8082}
       FakePaymentProvider__PaymentServiceWebhookUrl: http://payment-service:8080/api/payments/webhook
       FakePaymentProvider__WebhookSecret: ${PAYMENT_WEBHOOK_SECRET:?Set PAYMENT_WEBHOOK_SECRET in .env}
+      FakePaymentProvider__MerchantApiKey: ${FAKE_PROVIDER_API_KEY:?Set FAKE_PROVIDER_API_KEY in .env}
     ports:
       - "127.0.0.1:${FAKE_PAYMENT_PORT:-8082}:8080"
     restart: unless-stopped

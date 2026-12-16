@@ -15,11 +15,21 @@ namespace ECommerce.IntegrationTests.Payments;
 /// </summary>
 public sealed class FakePaymentProviderFactory(
     TimeProvider timeProvider,
-    Func<HttpMessageHandler> webhookHandler) : WebApplicationFactory<ProviderEntryPoint>
+    Func<HttpMessageHandler> webhookHandler,
+    decimal? declinedRefundAmount = null) : WebApplicationFactory<ProviderEntryPoint>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+
+        builder.UseSetting("FakePaymentProvider:MerchantApiKey", PaymentServiceFactory.ProviderApiKey);
+
+        if (declinedRefundAmount is not null)
+        {
+            builder.UseSetting(
+                "FakePaymentProvider:Refunds:DeclinedAmount",
+                declinedRefundAmount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
 
         builder.UseSetting("FakePaymentProvider:PublicBaseUrl", "http://provider.test");
         builder.UseSetting("FakePaymentProvider:PaymentServiceWebhookUrl", "http://localhost/api/payments/webhook");

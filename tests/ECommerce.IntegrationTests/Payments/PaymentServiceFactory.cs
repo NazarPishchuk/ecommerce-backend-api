@@ -27,6 +27,9 @@ public sealed class PaymentServiceFactory(
 
     public const string WebhookSecret = "integration-tests-webhook-secret";
 
+    /// <summary>Merchant key PaymentService sends to the provider's refund API.</summary>
+    public const string ProviderApiKey = "integration-tests-provider-api-key-0123456789";
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -36,6 +39,7 @@ public sealed class PaymentServiceFactory(
         builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
         builder.UseSetting("FakePaymentProvider:BaseUrl", "http://provider.test/");
         builder.UseSetting("FakePaymentProvider:WebhookSecret", WebhookSecret);
+        builder.UseSetting("FakePaymentProvider:ApiKey", ProviderApiKey);
         builder.UseSetting("RabbitMq:HostName", "rabbitmq.test");
         builder.UseSetting("RabbitMq:UserName", "test");
         builder.UseSetting("RabbitMq:Password", "test");
