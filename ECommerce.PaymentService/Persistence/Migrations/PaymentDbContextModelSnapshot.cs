@@ -73,6 +73,66 @@ namespace ECommerce.PaymentService.Persistence.Migrations
                     b.ToTable("Payments");
                 });
 
+            modelBuilder.Entity("ECommerce.PaymentService.Domain.Refund", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTimeOffset?>("CompletedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid>("PaymentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ProviderRefundId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProviderRefundId")
+                        .IsUnique()
+                        .HasFilter("[ProviderRefundId] IS NOT NULL");
+
+                    b.HasIndex("PaymentId", "Status");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("PaymentId", "Status"), new[] { "Amount" });
+
+                    b.ToTable("Refunds", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Refunds_Amount_Positive", "[Amount] > 0");
+
+                            t.HasCheckConstraint("CK_Refunds_CompletedAtUtc", "([Status] = 0 AND [CompletedAtUtc] IS NULL) OR ([Status] <> 0 AND [CompletedAtUtc] IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_Refunds_Failed_HasFailureCode", "[Status] <> 2 OR [FailureCode] IS NOT NULL");
+
+                            t.HasCheckConstraint("CK_Refunds_Pending_HasNoResult", "[Status] <> 0 OR ([ProviderRefundId] IS NULL AND [FailureCode] IS NULL)");
+
+                            t.HasCheckConstraint("CK_Refunds_Status", "[Status] IN (0, 1, 2)");
+
+                            t.HasCheckConstraint("CK_Refunds_Succeeded_HasProviderRefundId", "[Status] <> 1 OR ([ProviderRefundId] IS NOT NULL AND [FailureCode] IS NULL)");
+                        });
+                });
+
             modelBuilder.Entity("ECommerce.PaymentService.Persistence.Outbox.OutboxMessage", b =>
                 {
                     b.Property<Guid>("Id")
@@ -103,6 +163,15 @@ namespace ECommerce.PaymentService.Persistence.Migrations
                     b.HasIndex("ProcessedAtUtc", "OccurredAtUtc");
 
                     b.ToTable("OutboxMessages", (string)null);
+                });
+
+            modelBuilder.Entity("ECommerce.PaymentService.Domain.Refund", b =>
+                {
+                    b.HasOne("ECommerce.PaymentService.Domain.Payment", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

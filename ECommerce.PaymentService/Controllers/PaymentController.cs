@@ -1,6 +1,7 @@
 ﻿using ECommerce.Contracts.Payments;
 using ECommerce.PaymentService.Configuration;
 using ECommerce.PaymentService.DTOs;
+using ECommerce.PaymentService.Security;
 using ECommerce.PaymentService.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -191,24 +192,6 @@ public class PaymentController(
         };
     }
 
-    private bool HasValidInternalApiKey()
-    {
-        if (!Request.Headers.TryGetValue("X-Internal-Api-Key", out var values) ||
-            values.Count != 1 ||
-            string.IsNullOrEmpty(values[0]))
-        {
-            return false;
-        }
-
-        var expectedKey = configuration["PaymentService:InternalApiKey"];
-        if (string.IsNullOrEmpty(expectedKey))
-            return false;
-
-        var expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(expectedKey));
-        var receivedHash = SHA256.HashData(Encoding.UTF8.GetBytes(values[0]!));
-
-        return CryptographicOperations.FixedTimeEquals(
-            expectedHash,
-            receivedHash);
-    }
+    private bool HasValidInternalApiKey() =>
+        InternalApiKey.IsValid(Request, configuration);
 }
