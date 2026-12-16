@@ -109,6 +109,16 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 - `/pay` is refused once the reservation has expired, including retries of a pending attempt.
 - The reservation deadline travels with the payment: the API sends it to PaymentService, which stores it and passes it to the provider. Retries never extend it. After the deadline PaymentService creates no payment and no provider session and hands out no checkout URL (`409 Payment.Expired`, shown to the customer as `409 Order.ReservationExpired`); the provider refuses to open a session, and a *successful* completion of an open checkout page at or after the deadline fails the session instead. A payment that already succeeded or failed is reported as it is.
 
+### Payment refunds (PaymentService infrastructure)
+
+PaymentService can refund a succeeded payment fully or in several partial refunds through an internal API. It is not wired to orders yet: nothing in the main API calls it, and no refund events are published.
+
+- **Idempotent by the caller's refund id.** `POST /api/payments/{paymentId}/refunds` with `{ refundId, amount, currency }` answers `201` for a new refund and `200` for an existing one, always with the stored status (`Pending`, `Succeeded` or `Failed`). Repeating the request with the same id never refunds twice; the same id with another payment, amount or currency is `409 Refund.ParametersMismatch`. The provider receives the same id and is idempotent by it as well.
+- **Never more than was paid.** A refund is reserved before the provider is called: in a short transaction that holds an update lock on the payment row, the pending and succeeded refunds are summed and the new refund is stored as `Pending`. Refunds beyond the paid amount are refused with `409 Refund.ExceedsRefundableAmount`. Storing a final outcome takes the same payment lock, so all refund changes of one payment are serialized. No transaction or lock is held during the provider call, and payments of other orders are not blocked.
+- **Unclear outcomes stay pending.** Only an authoritative provider answer that matches the request (refund id, provider payment id, amount, currency, final status) completes a refund. A timeout, a network error, a `5xx`, an unexpected answer or a rejected key keeps it `Pending` with the amount still reserved; repeating the request with the same refund id asks the provider again. A refund declined by the provider is `Failed` with its `failureCode`, releases the amount, and is final: a new attempt needs a new refund id.
+- `GET /api/payments/{paymentId}/refunds/{refundId}` reads a refund without calling the provider. Other refusals: `404 Refund.PaymentNotFound`, `409 Refund.PaymentNotRefundable` (the payment has not succeeded) and `409 Refund.CurrencyMismatch`.
+- The database enforces the refund lifecycle with check constraints (positive amount, completion time and provider result consistent with the status); the paid-amount limit is enforced by the locked reservation.
+
 ### Email notifications
 
 - Email-confirmation messages are delivered by NotificationService with deduplication, delayed retries and a dead-letter queue. Local delivery goes to Mailpit; an external SMTP server can be configured.
@@ -266,6 +276,7 @@ cd ecommerce-backend-api
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | Development admin account (password must satisfy Identity's default policy) |
 | `PAYMENT_WEBHOOK_SECRET` | Shared HMAC secret between PaymentService and the provider |
 | `PAYMENT_INTERNAL_API_KEY` | Shared key for internal requests from the main API to PaymentService (at least 32 characters) |
+| `FAKE_PROVIDER_API_KEY` | Merchant key PaymentService sends to FakePaymentProvider's refund API (at least 32 characters) |
 
 Optional variables with defaults: `JWT_ISSUER`, `JWT_AUDIENCE`, `API_PORT`, `PAYMENT_PORT`, `FAKE_PAYMENT_PORT`, `MAILPIT_UI_PORT`, `RABBITMQ_UI_PORT`, `SEQ_UI_PORT`, `PUBLIC_API_URL`, `PUBLIC_FAKE_PAYMENT_URL`, and the `SMTP_*` group (see [Email and Payment Simulation](#email-and-payment-simulation)).
 
@@ -280,7 +291,7 @@ Copy-Item .env.example .env       # Windows PowerShell
 
 ### 4. Generate local development secrets
 
-Generate a fresh value for each of the seven `CHANGE_ME_*` entries and paste it into `.env`. The `Aa1!` prefix guarantees that the two passwords with complexity rules (SQL Server, Identity) are accepted; the rest is random hex, which is safe inside the connection strings Compose builds.
+Generate a fresh value for each of the eight `CHANGE_ME_*` entries and paste it into `.env`. The `Aa1!` prefix guarantees that the two passwords with complexity rules (SQL Server, Identity) are accepted; the rest is random hex, which is safe inside the connection strings Compose builds.
 
 **macOS / Linux** (requires `openssl`):
 
@@ -294,6 +305,7 @@ printf 'JWT_KEY=%s\n'                   "$(gen 32)"
 printf 'SEED_ADMIN_PASSWORD=Aa1!%s\n'   "$(gen 16)"
 printf 'PAYMENT_WEBHOOK_SECRET=%s\n'    "$(gen 32)"
 printf 'PAYMENT_INTERNAL_API_KEY=%s\n'  "$(gen 32)"
+printf 'FAKE_PROVIDER_API_KEY=%s\n'     "$(gen 32)"
 ```
 
 **Windows PowerShell** (5.1 and 7+):
@@ -314,6 +326,7 @@ function New-Secret([int]$Bytes) {
 "SEED_ADMIN_PASSWORD=Aa1!$(New-Secret 16)"
 "PAYMENT_WEBHOOK_SECRET=$(New-Secret 32)"
 "PAYMENT_INTERNAL_API_KEY=$(New-Secret 32)"
+"FAKE_PROVIDER_API_KEY=$(New-Secret 32)"
 ```
 
 Keep `.env` private. It is git-ignored; never commit it or paste its values into issues or logs.
@@ -396,6 +409,7 @@ docker compose -f compose.yml -f compose.ide.yml up -d sqlserver rabbitmq seq ma
 SQL_PASSWORD='<SQLSERVER_SA_PASSWORD>'
 RABBIT_PASSWORD='<RABBITMQ_PASSWORD>'
 INTERNAL_KEY='<PAYMENT_INTERNAL_API_KEY>'
+PROVIDER_KEY='<FAKE_PROVIDER_API_KEY>'
 WEBHOOK_SECRET='<PAYMENT_WEBHOOK_SECRET>'
 SQL="Server=localhost,14333;User Id=sa;Password=$SQL_PASSWORD;Encrypt=True;TrustServerCertificate=True"
 
@@ -412,9 +426,11 @@ dotnet user-secrets set "ConnectionStrings:PaymentDbConnectionString" "$SQL;Data
 dotnet user-secrets set "RabbitMq:Password" "$RABBIT_PASSWORD"                                    --project ECommerce.PaymentService
 dotnet user-secrets set "PaymentService:InternalApiKey" "$INTERNAL_KEY"                           --project ECommerce.PaymentService
 dotnet user-secrets set "FakePaymentProvider:WebhookSecret" "$WEBHOOK_SECRET"                     --project ECommerce.PaymentService
+dotnet user-secrets set "FakePaymentProvider:ApiKey" "$PROVIDER_KEY"                              --project ECommerce.PaymentService
 
 # FakePaymentProvider
 dotnet user-secrets set "FakePaymentProvider:WebhookSecret" "$WEBHOOK_SECRET"                     --project ECommerce.FakePaymentProvider
+dotnet user-secrets set "FakePaymentProvider:MerchantApiKey" "$PROVIDER_KEY"                      --project ECommerce.FakePaymentProvider
 
 # NotificationService
 dotnet user-secrets set "ConnectionStrings:NotificationDbConnectionString" "$SQL;Database=NotificationDb" --project ECommerce.NotificationService
@@ -490,7 +506,9 @@ Request and response bodies use camelCase JSON; enums are serialized as strings.
 | | `PATCH /api/seller/orders/{id}/confirm`, `PATCH /api/seller/orders/{id}/reject` | Seller |
 | | `GET /api/admin/orders`, `GET /api/admin/orders/{id}` | Admin |
 
-**PaymentService:** `POST /api/payments` and `GET /api/payments/{id}` require `X-Internal-Api-Key` with `PAYMENT_INTERNAL_API_KEY`. `POST /api/payments/webhook` uses the provider's HMAC signature instead.
+**PaymentService:** `POST /api/payments`, `GET /api/payments/{id}`, `POST /api/payments/{id}/refunds` and `GET /api/payments/{id}/refunds/{refundId}` require `X-Internal-Api-Key` with `PAYMENT_INTERNAL_API_KEY`. `POST /api/payments/webhook` uses the provider's HMAC signature instead.
+
+**FakePaymentProvider:** `POST /api/payments/{providerPaymentId}/refunds` requires `X-Internal-Api-Key` with `FAKE_PROVIDER_API_KEY`. Session creation (`POST /api/payments`) and the checkout page `/pay/{sessionId}` do not use it.
 
 </details>
 
@@ -533,7 +551,9 @@ Mailpit captures email by default for local development. To send real email, con
 4. If delivery fails, the page reports it and the result can be re-sent; the session keeps a single final result and rejects a contradicting one with `409`.
 5. Every session carries the order's deadline (shown on the page). Paying at or after it marks the session `Failed` and sends a `Failed` webhook; requests for a new session after the deadline get `409 Session.Expired`.
 
-Sessions live **in memory** in the provider. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling). Restarting it loses open sessions. PaymentService still holds the old `paymentUrl`, so an order whose session was lost stays `PaymentPending` until the expiry worker cancels it after the grace period.
+6. Refunds are a server-to-server call (`POST /api/payments/{providerPaymentId}/refunds` with `{ refundId, amount, currency }`) that requires the merchant key `FAKE_PROVIDER_API_KEY` in `X-Internal-Api-Key`. The provider decides a refund at once and stores it as `Succeeded` or `Failed` (`Refund.PaymentNotSucceeded`, `Refund.CurrencyMismatch`, `Refund.ExceedsRefundableAmount` against its own record of succeeded refunds). A repeated request with the same refund id returns the stored refund; the same id with other parameters is `409 Refund.ParametersMismatch`. To simulate a business rejection, set `FakePaymentProvider__Refunds__DeclinedAmount` (disabled by default): a refund of exactly that amount is `Failed` with `Refund.Declined`.
+
+Sessions and refunds live **in memory** in the provider. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling). Restarting it loses open sessions and its refund records. PaymentService still holds the old `paymentUrl`, so an order whose session was lost stays `PaymentPending` until the expiry worker cancels it after the grace period. A refund requested after such a restart gets `404` from the provider and stays `Pending` in PaymentService.
 
 ### Webhook handling and asynchronous notifications
 
@@ -570,6 +590,7 @@ PaymentService validates the signature and payload, applies the conditional stat
 | Payment-result handling fails | Up to three attempts 5 s apart, then dead-letter. |
 | SQL Server still starting | Migrations retry for up to about a minute. |
 | Provider webhook not acknowledged | The provider page reports it; the result can be re-sent safely, also after the deadline. |
+| Provider unavailable or slow during a refund | The refund stays `Pending` and its amount stays reserved; repeating the request with the same refund id completes it without refunding twice. |
 | An expired order cannot be cancelled (for example a database error) | Logged; retried in the next cycle of the expiry worker without blocking other expired orders. |
 
 **Local development scope.** The Compose stack runs in `Development`, uses SQL Server's `sa` login with `TrustServerCertificate=True`, and publishes service ports to localhost. Outbox/inbox records, retries, dead-lettering, and idempotent consumers are implemented; this configuration is intended for local evaluation rather than production deployment.
@@ -585,11 +606,12 @@ The order flow is **create → pay → reconcile payment → seller confirmation
 - A payment accepted before the deadline whose result reaches the API only after the grace period (for example after a long webhook outage) arrives for a cancelled order. It stays `Succeeded` in PaymentService and is dead-lettered for manual refund.
 - A payment whose session expired without any action, or whose provider session could not be opened before the deadline, stays `Pending` in PaymentService (no money was taken; the order is cancelled). There is no reconciliation job yet.
 - Deadlines are compared with each service's own clock; the grace period absorbs small clock differences between them.
-- No refunds: rejecting a paid seller order keeps the money, and an unexpected `payment.succeeded` (for example for a cancelled order) is dead-lettered for manual handling.
+- Refunds exist only as PaymentService infrastructure: rejecting a paid seller order keeps the money, and an unexpected `payment.succeeded` (for example for a cancelled order) is dead-lettered for manual handling.
+- A refund left `Pending` (unclear provider outcome) stays reserved until the caller repeats the request with the same refund id; there is no reconciliation worker yet, and no refund events are published. If the provider lost its records (in-memory simulator restarted), such a refund stays `Pending` permanently and needs manual handling.
 
 Planned:
 
-- Add refund processing (partial, per seller order).
+- Use the refund infrastructure for orders (partial, per seller order), publish refund events through the outbox, and reconcile pending refunds.
 - Build a dedicated Delivery and Fulfillment Service for shipment processing, tracking, and delivery transitions. `Shipped` and `Delivered` statuses already exist in the domain model; the workflow is not implemented yet.
 - Reconcile payments left `Pending` in PaymentService after their deadline, and refund late payments for cancelled orders.
 - Extend automated tests to authentication, catalog, cart and asynchronous messaging, and add end-to-end tests.
