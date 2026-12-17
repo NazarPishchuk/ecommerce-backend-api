@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using ECommerce.FakePaymentProvider.Entities;
+using ECommerce.Contracts.Payments;
 using ECommerce.IntegrationTests.Infrastructure;
 using ECommerce.PaymentService.Configuration;
 using ECommerce.PaymentService.Domain;
@@ -126,7 +127,9 @@ public sealed class RefundChainTests(SqlServerFixture sqlServer) : IAsyncLifetim
         Assert.Equal(RefundRequestStatus.Existing, repeated.Status);
         Assert.Equal(first.Refund, repeated.Refund);
         Assert.Equal(RefundStatus.Succeeded, rest.Refund!.Status);
-        Assert.Equal(RefundRequestStatus.ExceedsRefundableAmount, beyond.Status);
+        RefundAssert.RefusedAsExceeding(beyond, 0.01m);
+        await RefundAssert.SingleFailedEventAsync(
+            _db, beyond.Refund!.RefundId, RefundRejectionCodes.ExceedsRefundableAmount);
 
         // The provider refunded exactly the two accepted refunds, once each.
         var providerRefunds = ProviderRefunds(payment);

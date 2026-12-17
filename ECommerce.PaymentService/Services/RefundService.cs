@@ -1,4 +1,5 @@
 ﻿using System.Data;
+using ECommerce.Contracts.Payments;
 using ECommerce.PaymentService.Domain;
 using ECommerce.PaymentService.DTOs;
 using ECommerce.PaymentService.Persistence;
@@ -25,6 +26,12 @@ namespace ECommerce.PaymentService.Services;
 /// transport error or an answer that cannot be trusted keeps it pending with
 /// the amount reserved; repeating the request with the same refund id asks
 /// the provider again, which is idempotent by refund id.
+/// </para>
+/// <para>
+/// Every first terminal status (a pending refund completed by the provider's
+/// answer, or a request refused because it exceeds the refundable amount)
+/// adds its <c>RefundSucceeded</c>/<c>RefundFailed</c> outbox message in the
+/// same transaction, so exactly one outcome event exists per refund id.
 /// </para>
 /// </summary>
 public sealed class RefundService(
@@ -71,6 +78,13 @@ public sealed class RefundService(
                 amount,
                 normalizedCurrency,
                 cancellationToken);
+        }
+
+        if (reservation.Decided is not null)
+        {
+            return new RefundRequestResult(
+                RefundRequestStatus.Created,
+                RefundDto.From(reservation.Decided));
         }
 
         if (reservation.Refund is null)
@@ -135,10 +149,12 @@ public sealed class RefundService(
             IsolationLevel.ReadCommitted,
             cancellationToken))
         {
-            await LockPaymentAsync(
+            var payment = await LockPaymentAsync(
                 paymentId,
                 RefundQueryTags.LockPaymentForCompletion,
-                cancellationToken);
+                cancellationToken)
+                ?? throw new InvalidOperationException(
+                    $"Payment '{paymentId}' of refund '{refundId}' does not exist.");
 
             affectedRows = await dbContext.Refunds
                 .Where(refund =>
@@ -152,7 +168,23 @@ public sealed class RefundService(
                         .SetProperty(refund => refund.FailureCode, failureCode),
                     cancellationToken);
 
+            if (affectedRows == 1)
+            {
+                // This call made the refund final: announce it atomically.
+                var completed = await FindRefundAsync(refundId, cancellationToken)
+                    ?? throw new InvalidOperationException(
+                        $"Refund '{refundId}' disappeared while it was completed.");
+
+                dbContext.OutboxMessages.Add(RefundOutcomeMessages.Create(
+                    completed,
+                    payment.OrderId,
+                    completedAtUtc));
+
+                await dbContext.SaveChangesAsync(cancellationToken);
+            }
+
             await transaction.CommitAsync(cancellationToken);
+            dbContext.ChangeTracker.Clear();
         }
 
         var stored = await FindRefundAsync(refundId, cancellationToken)
@@ -276,8 +308,51 @@ public sealed class RefundService(
             .SumAsync(refund => (decimal?)refund.Amount, cancellationToken)
             ?? 0m;
 
+        var now = timeProvider.GetUtcNow();
+
         if (reserved + amount > payment.Amount)
-            return Reservation.Rejected(RefundRequestStatus.ExceedsRefundableAmount);
+        {
+            // A definitive business refusal: stored as a final Failed refund
+            // with its outcome event, so the refund id can never be decided
+            // differently later. A Failed refund does not reserve anything.
+            var refused = new Refund
+            {
+                Id = refundId,
+                PaymentId = paymentId,
+                Amount = amount,
+                Currency = currency,
+                Status = RefundStatus.Failed,
+                CreatedAtUtc = now,
+                CompletedAtUtc = now,
+                FailureCode = RefundRejectionCodes.ExceedsRefundableAmount
+            };
+
+            dbContext.Refunds.Add(refused);
+            dbContext.OutboxMessages.Add(RefundOutcomeMessages.Create(
+                refused,
+                payment.OrderId,
+                now));
+
+            var refusedConflict = await TrySaveNewRefundAsync(
+                transaction,
+                refundId,
+                cancellationToken);
+
+            if (refusedConflict is not null)
+                return refusedConflict;
+
+            logger.LogError(
+                "Refund {RefundId} of {Amount} {Currency} for payment {PaymentId} exceeds the refundable amount " +
+                "({ReservedAmount} of {PaidAmount} already pending or refunded). Stored as failed.",
+                refundId,
+                amount,
+                currency,
+                paymentId,
+                reserved,
+                payment.Amount);
+
+            return Reservation.Refused(refused);
+        }
 
         var refund = new Refund
         {
@@ -286,11 +361,33 @@ public sealed class RefundService(
             Amount = amount,
             Currency = currency,
             Status = RefundStatus.Pending,
-            CreatedAtUtc = timeProvider.GetUtcNow()
+            CreatedAtUtc = now
         };
 
         dbContext.Refunds.Add(refund);
 
+        var conflict = await TrySaveNewRefundAsync(
+            transaction,
+            refundId,
+            cancellationToken);
+
+        if (conflict is not null)
+            return conflict;
+
+        return Reservation.Reserved(refund, payment.ProviderPaymentId);
+    }
+
+    /// <summary>
+    /// Saves and commits a newly added refund (and any outbox message added
+    /// with it). If the same refund id was committed concurrently for another
+    /// payment (requests for this payment wait for its lock), the transaction
+    /// is rolled back and the existing refund is returned instead.
+    /// </summary>
+    private async Task<Reservation?> TrySaveNewRefundAsync(
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction,
+        Guid refundId,
+        CancellationToken cancellationToken)
+    {
         try
         {
             await dbContext.SaveChangesAsync(cancellationToken);
@@ -312,7 +409,7 @@ public sealed class RefundService(
         await transaction.CommitAsync(cancellationToken);
         dbContext.ChangeTracker.Clear();
 
-        return Reservation.Reserved(refund, payment.ProviderPaymentId);
+        return null;
     }
 
     /// <summary>
@@ -412,13 +509,18 @@ public sealed class RefundService(
         RefundRequestStatus Status,
         Refund? Refund,
         Refund? Existing,
-        string? ProviderPaymentId)
+        string? ProviderPaymentId,
+        Refund? Decided = null)
     {
         public static Reservation Reserved(Refund refund, string providerPaymentId) =>
             new(RefundRequestStatus.Created, refund, null, providerPaymentId);
 
         public static Reservation Found(Refund existing) =>
             new(RefundRequestStatus.Existing, null, existing, null);
+
+        /// <summary>Stored as final (Failed) without calling the provider.</summary>
+        public static Reservation Refused(Refund failed) =>
+            new(RefundRequestStatus.Created, null, null, null, failed);
 
         public static Reservation Rejected(RefundRequestStatus status) =>
             new(status, null, null, null);
