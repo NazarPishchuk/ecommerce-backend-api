@@ -31,7 +31,7 @@ A layered REST API, RabbitMQ-backed messaging, and dedicated payment and email s
 
 This repository implements the backend of a **multi-vendor marketplace**. Customers browse a catalog contributed by independent sellers, fill one cart, and check out once; the system splits that checkout into **per-seller sub-orders**. Payment is handled by a separate service that talks to a bundled provider simulator and reports results back to the main API asynchronously.
 
-> **Order flow:** create an order → complete payment → reconcile the successful payment with the order → let sellers confirm and begin processing their portions. Payment-first is enforced: customers can cancel only unpaid orders, orders that are not paid in time are cancelled automatically, and only paid orders can be confirmed. Refunds are not implemented yet; see [Roadmap / Planned Enhancements](#roadmap).
+> **Order flow:** create an order → complete payment → reconcile the successful payment with the order → let sellers confirm and begin processing their portions. Payment-first is enforced: customers can cancel only unpaid orders, orders that are not paid in time are cancelled automatically, and only paid orders can be confirmed or rejected. Rejecting a paid seller order refunds that seller's part automatically.
 
 The system runs as **four .NET processes** plus four infrastructure containers:
 
@@ -94,10 +94,11 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 
 - Checkout turns the whole cart into one `Order` containing one `SellerOrder` per seller, with product name and unit price **snapshotted** into order items.
 - Stock is **reserved at checkout** for 30 minutes (`Orders:Reservation:Ttl`); paying does not extend the reservation.
-- Every order has two independent states: `Status` (fulfilment: `Pending`, `Processing`, `Rejected`, `Cancelled`) and `PaymentStatus` (`Unpaid`, `PaymentPending`, `Paid`; `PartiallyRefunded` and `Refunded` are reserved for refunds).
+- Every order has two independent states: `Status` (fulfilment: `Pending`, `Processing`, `Rejected`, `Cancelled`) and `PaymentStatus` (`Unpaid`, `PaymentPending`, `Paid`, `PartiallyRefunded`, `Refunded`).
 - Customers can cancel only `Unpaid` orders; cancellation restores stock exactly once.
 - A background worker in the API cancels **expired orders** and returns their stock (every 30 s, `Orders:ExpirationWorker`). An `Unpaid` order is cancelled at its reservation deadline. A `PaymentPending` order gets a 2-minute grace period (`Orders:Reservation:PaymentPendingGracePeriod`) so a payment accepted just before the deadline can still be reported; it is cancelled after that, keeping its payment attempt id. Each order is cancelled in its own transaction by a conditional update, so manual cancel, payment start, payment events and several API instances never cancel an order twice or return stock twice. An order that fails to cancel is retried in the next cycle and does not hold up the others.
-- Sellers can list, confirm or reject their own seller orders, only after the order is `Paid`. Rejecting a paid seller order does not refund it yet.
+- Sellers see their seller orders only once the order has been paid (`Paid`, `PartiallyRefunded` or `Refunded`, rejected history included); seller orders of unpaid orders are `404` for listing, details, confirm and reject. Sellers can confirm or reject a pending seller order while the order is `Paid` or `PartiallyRefunded`; a banned seller can do neither.
+- Rejecting a paid seller order refunds it automatically (see [Seller order refunds](#seller-order-refunds)); the response stays `204`.
 - Customers list and view their own orders; admins have read access to all orders.
 
 ### Payment processing
@@ -109,15 +110,23 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 - `/pay` is refused once the reservation has expired, including retries of a pending attempt.
 - The reservation deadline travels with the payment: the API sends it to PaymentService, which stores it and passes it to the provider. Retries never extend it. After the deadline PaymentService creates no payment and no provider session and hands out no checkout URL (`409 Payment.Expired`, shown to the customer as `409 Order.ReservationExpired`); the provider refuses to open a session, and a *successful* completion of an open checkout page at or after the deadline fails the session instead. A payment that already succeeded or failed is reported as it is.
 
-### Payment refunds (PaymentService infrastructure)
+<a id="seller-order-refunds"></a>
 
-PaymentService can refund a succeeded payment fully or in several partial refunds through an internal API. It is not wired to orders yet: nothing in the main API calls it, and no refund events are published.
+### Seller order refunds
 
-- **Idempotent by the caller's refund id.** `POST /api/payments/{paymentId}/refunds` with `{ refundId, amount, currency }` answers `201` for a new refund and `200` for an existing one, always with the stored status (`Pending`, `Succeeded` or `Failed`). Repeating the request with the same id never refunds twice; the same id with another payment, amount or currency is `409 Refund.ParametersMismatch`. The provider receives the same id and is idempotent by it as well.
-- **Never more than was paid.** A refund is reserved before the provider is called: in a short transaction that holds an update lock on the payment row, the pending and succeeded refunds are summed and the new refund is stored as `Pending`. Refunds beyond the paid amount are refused with `409 Refund.ExceedsRefundableAmount`. Storing a final outcome takes the same payment lock, so all refund changes of one payment are serialized. No transaction or lock is held during the provider call, and payments of other orders are not blocked.
-- **Unclear outcomes stay pending.** Only an authoritative provider answer that matches the request (refund id, provider payment id, amount, currency, final status) completes a refund. A timeout, a network error, a `5xx`, an unexpected answer or a rejected key keeps it `Pending` with the amount still reserved; repeating the request with the same refund id asks the provider again. A refund declined by the provider is `Failed` with its `failureCode`, releases the amount, and is final: a new attempt needs a new refund id.
-- `GET /api/payments/{paymentId}/refunds/{refundId}` reads a refund without calling the provider. Other refusals: `404 Refund.PaymentNotFound`, `409 Refund.PaymentNotRefundable` (the payment has not succeeded) and `409 Refund.CurrencyMismatch`.
-- The database enforces the refund lifecycle with check constraints (positive amount, completion time and provider result consistent with the status); the paid-amount limit is enforced by the locked reservation.
+Refunds are partial, one per rejected seller order, and travel only over RabbitMQ: `refund.requested` from the API to PaymentService, `refund.succeeded` / `refund.failed` back.
+
+- **Rejection (API, one local transaction).** The order row is locked first (`UPDLOCK`, the lock every seller-order change and refund outcome takes), then a conditional update rejects the seller order with a new **refund id** and `RefundStatus = Pending` (only if it is pending, owned by a non-banned seller, has no refund yet, and the order is active and `Paid` or `PartiallyRefunded`). Its stock is returned once (products in ascending id order), the `refund.requested` command is written to the outbox with the amount paid for that seller order (the item price snapshot, EUR), and the order status is recalculated. Nothing is sent before commit; the order's `PaymentStatus` stays `Paid` until the money is actually back.
+- **Refund id.** Generated once at rejection and stored on the seller order. It is the refund's id in PaymentService and the idempotency key at the provider, and it correlates the outcome. A message id only identifies one message (inbox, tracing).
+- **PaymentService (`payments.refund-requests` consumer).** It validates the message type, the message id and the payload, checks that the payment exists and belongs to the order, and runs the refund. There is no inbox: the stored refund decides. An unknown refund id is reserved and sent to the provider; a pending one is sent again (the provider is idempotent by refund id); a final one is acknowledged without calling the provider.
+- **Never more than was paid.** A refund is reserved before the provider is called: in a short transaction holding an update lock on the payment row, pending and succeeded refunds are summed and the new refund is stored as `Pending`. A request beyond the refundable amount is stored at once as a final `Failed` refund (`Refund.ExceedsRefundableAmount`) without calling the provider. Failed refunds never consume the refundable amount. No transaction or lock is held during the provider call.
+- **Outcome events.** Every refund's first final status (`Succeeded` or `Failed`) writes exactly one `refund.succeeded` / `refund.failed` event to PaymentService's outbox in the same transaction, whichever path completed it.
+- **Unclear outcomes are retried.** A timeout (30 s per attempt), a network error, a `5xx` or an untrusted answer keeps the refund `Pending` with the amount reserved. The command is copied to a delay queue (30 s, then 2 min, then 10 min) and the original is acknowledged only after the broker confirmed the copy; when the delay expires, the copy returns to the main queue with the same message id and refund id. After the last retry it is dead-lettered (`payments.refund-requests.dlq`) and the refund stays `Pending`. If a copy cannot be published, the original is not acknowledged and is delivered again.
+- **Dead-lettered without changes.** Invalid messages, an unknown payment, a payment of another order, a payment that has not succeeded, another currency, or a refund id reused with other parameters. These are disagreements between the services, not refund decisions, so nothing is stored and no outcome is announced.
+- **Outcome (API).** Under the order lock and the inbox, the outcome must match the requested refund (order, payment, amount, EUR). `RefundStatus` moves `Pending → Succeeded` (with `RefundedAtUtc`) or `Pending → Failed` once; an opposite outcome is a conflict and is dead-lettered. On success, `PaymentStatus` is derived from all succeeded refunds: `Paid` (none), `PartiallyRefunded` (some), `Refunded` (all). Payment id, payment time and total are kept, stock is never touched again, and a failed refund leaves the payment status unchanged and is logged for manual handling.
+- **Seller and customer views** show `refundStatus` and `refundedAtUtc` per seller order (customers and admins also see `refundId`).
+- `GET /api/payments/{paymentId}/refunds/{refundId}` (PaymentService, internal key) reads a refund without calling the provider. There is no HTTP endpoint that creates refunds.
+- The database enforces both lifecycles with check constraints: refund status, refund id and refund time consistent with each other and with a rejected seller order, a unique refund id per seller order, and PaymentService's refund rows (positive amount, completion time and provider result consistent with the status).
 
 ### Email notifications
 
@@ -184,7 +193,7 @@ The client calls the main REST API. Its application and domain layers handle req
 
 - **Layered Architecture.** The API handles HTTP requests, Application coordinates use cases, Domain defines the business model, and Infrastructure supplies persistence and integrations. This keeps responsibilities clear as the project grows.
 - **Transactional Outbox.** The API and PaymentService store integration events in the same transaction as the related database changes, then publish them asynchronously. This reduces the risk of losing an event after a successful commit.
-- **RabbitMQ Messaging.** Email requests and payment results move between services asynchronously. Consumers use acknowledgements, retries for transient failures, and dead-letter queues for messages that cannot be processed.
+- **RabbitMQ Messaging.** Email requests, payment results and refund commands and outcomes move between services asynchronously. Consumers use acknowledgements, retries for transient failures, and dead-letter queues for messages that cannot be processed.
 - **Idempotent Processing.** PaymentService reuses pending payments and handles repeated provider webhooks safely; consumers track processed messages to limit duplicate effects from redelivery.
 - **Payment Integration.** A separate PaymentService owns payment records and works with FakePaymentProvider's browser checkout sessions and signed webhooks. The simulator lets checkout and payment callbacks be exercised locally.
 - **Security & Authorization.** ASP.NET Core Identity and JWT protect user sessions, while role checks, ownership predicates, and token revocation restrict access to protected resources.
@@ -506,7 +515,7 @@ Request and response bodies use camelCase JSON; enums are serialized as strings.
 | | `PATCH /api/seller/orders/{id}/confirm`, `PATCH /api/seller/orders/{id}/reject` | Seller |
 | | `GET /api/admin/orders`, `GET /api/admin/orders/{id}` | Admin |
 
-**PaymentService:** `POST /api/payments`, `GET /api/payments/{id}`, `POST /api/payments/{id}/refunds` and `GET /api/payments/{id}/refunds/{refundId}` require `X-Internal-Api-Key` with `PAYMENT_INTERNAL_API_KEY`. `POST /api/payments/webhook` uses the provider's HMAC signature instead.
+**PaymentService:** `POST /api/payments`, `GET /api/payments/{id}` and `GET /api/payments/{id}/refunds/{refundId}` require `X-Internal-Api-Key` with `PAYMENT_INTERNAL_API_KEY`. `POST /api/payments/webhook` uses the provider's HMAC signature instead.
 
 **FakePaymentProvider:** `POST /api/payments/{providerPaymentId}/refunds` requires `X-Internal-Api-Key` with `FAKE_PROVIDER_API_KEY`. Session creation (`POST /api/payments`) and the checkout page `/pay/{sessionId}` do not use it.
 
@@ -553,7 +562,7 @@ Mailpit captures email by default for local development. To send real email, con
 
 6. Refunds are a server-to-server call (`POST /api/payments/{providerPaymentId}/refunds` with `{ refundId, amount, currency }`) that requires the merchant key `FAKE_PROVIDER_API_KEY` in `X-Internal-Api-Key`. The provider decides a refund at once and stores it as `Succeeded` or `Failed` (`Refund.PaymentNotSucceeded`, `Refund.CurrencyMismatch`, `Refund.ExceedsRefundableAmount` against its own record of succeeded refunds). A repeated request with the same refund id returns the stored refund; the same id with other parameters is `409 Refund.ParametersMismatch`. To simulate a business rejection, set `FakePaymentProvider__Refunds__DeclinedAmount` (disabled by default): a refund of exactly that amount is `Failed` with `Refund.Declined`.
 
-Sessions and refunds live **in memory** in the provider. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling). Restarting it loses open sessions and its refund records. PaymentService still holds the old `paymentUrl`, so an order whose session was lost stays `PaymentPending` until the expiry worker cancels it after the grace period. A refund requested after such a restart gets `404` from the provider and stays `Pending` in PaymentService.
+Sessions and refunds live **in memory** in the provider. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling). Restarting it loses open sessions and its refund records. PaymentService still holds the old `paymentUrl`, so an order whose session was lost stays `PaymentPending` until the expiry worker cancels it after the grace period. A refund requested after such a restart gets `404` from the provider, stays `Pending` in PaymentService and ends in the refund DLQ after its retries.
 
 ### Webhook handling and asynchronous notifications
 
@@ -590,7 +599,8 @@ PaymentService validates the signature and payload, applies the conditional stat
 | Payment-result handling fails | Up to three attempts 5 s apart, then dead-letter. |
 | SQL Server still starting | Migrations retry for up to about a minute. |
 | Provider webhook not acknowledged | The provider page reports it; the result can be re-sent safely, also after the deadline. |
-| Provider unavailable or slow during a refund | The refund stays `Pending` and its amount stays reserved; repeating the request with the same refund id completes it without refunding twice. |
+| Provider unavailable or slow during a refund | The refund stays `Pending` with its amount reserved; the command is retried after 30 s, 2 min and 10 min with the same refund id (never refunding twice), then dead-lettered. |
+| Refund outcome handling fails | Same as payment results: up to three attempts 5 s apart, then dead-letter. |
 | An expired order cannot be cancelled (for example a database error) | Logged; retried in the next cycle of the expiry worker without blocking other expired orders. |
 
 **Local development scope.** The Compose stack runs in `Development`, uses SQL Server's `sa` login with `TrustServerCertificate=True`, and publishes service ports to localhost. Outbox/inbox records, retries, dead-lettering, and idempotent consumers are implemented; this configuration is intended for local evaluation rather than production deployment.
@@ -606,12 +616,14 @@ The order flow is **create → pay → reconcile payment → seller confirmation
 - A payment accepted before the deadline whose result reaches the API only after the grace period (for example after a long webhook outage) arrives for a cancelled order. It stays `Succeeded` in PaymentService and is dead-lettered for manual refund.
 - A payment whose session expired without any action, or whose provider session could not be opened before the deadline, stays `Pending` in PaymentService (no money was taken; the order is cancelled). There is no reconciliation job yet.
 - Deadlines are compared with each service's own clock; the grace period absorbs small clock differences between them.
-- Refunds exist only as PaymentService infrastructure: rejecting a paid seller order keeps the money, and an unexpected `payment.succeeded` (for example for a cancelled order) is dead-lettered for manual handling.
-- A refund left `Pending` (unclear provider outcome) stays reserved until the caller repeats the request with the same refund id; there is no reconciliation worker yet, and no refund events are published. If the provider lost its records (in-memory simulator restarted), such a refund stays `Pending` permanently and needs manual handling.
+- An unexpected `payment.succeeded` (for example for a cancelled order) is dead-lettered for manual handling.
+- A refund command that exhausted its retries stays in `payments.refund-requests.dlq` with the refund `Pending` (amount reserved) and the seller order `RefundStatus = Pending`; it needs a manual redrive until a reconciliation worker exists. Redriving is safe: the refund id makes it idempotent. The same applies to dead-lettered refund outcomes in the API. If the provider lost its records (in-memory simulator restarted), such a refund cannot complete and needs manual handling.
+- A `Failed` refund (declined by the provider) leaves the seller order rejected with the money not returned; it needs manual handling. There is no manual refund endpoint.
+- Seller orders rejected before automatic refunds existed keep `RefundStatus = None`.
 
 Planned:
 
-- Use the refund infrastructure for orders (partial, per seller order), publish refund events through the outbox, and reconcile pending refunds.
+- Reconcile refunds: resume refunds left `Pending` in PaymentService, re-request refunds that never reached it (same refund id), and apply final outcomes the API missed.
 - Build a dedicated Delivery and Fulfillment Service for shipment processing, tracking, and delivery transitions. `Shipped` and `Delivered` statuses already exist in the domain model; the workflow is not implemented yet.
 - Reconcile payments left `Pending` in PaymentService after their deadline, and refund late payments for cancelled orders.
 - Extend automated tests to authentication, catalog, cart and asynchronous messaging, and add end-to-end tests.
