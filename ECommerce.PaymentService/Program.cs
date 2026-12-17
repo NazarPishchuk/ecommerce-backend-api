@@ -85,6 +85,19 @@ builder.Services
 
 builder.Services.AddSingleton<RabbitMqPublisher>();
 
+builder.Services
+    .AddOptions<RefundRequestsOptions>()
+    .Bind(builder.Configuration.GetSection(
+        RefundRequestsOptions.SectionName))
+    .Validate(
+        options => options.IsValid(),
+        "RefundRequests retry delays must be distinct positive seconds (1 to 10 of them) and the provider call timeout positive.")
+    .ValidateOnStart();
+
+builder.Services.AddScoped<RefundRequestedHandler>();
+
+builder.Services.AddHostedService<RefundRequestsConsumer>();
+
 builder.Services.AddHostedService<OutboxProcessor>();
 
 var app = builder.Build();

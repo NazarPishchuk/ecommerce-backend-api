@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using ECommerce.Contracts.Messaging;
 using ECommerce.FakePaymentProvider.Entities;
 using ECommerce.Contracts.Payments;
 using ECommerce.IntegrationTests.Infrastructure;
@@ -106,6 +108,29 @@ public sealed class RefundChainTests(SqlServerFixture sqlServer) : IAsyncLifetim
         return await scope.ServiceProvider
             .GetRequiredService<IRefundService>()
             .RequestRefundAsync(paymentId, refundId, amount, "EUR");
+    }
+
+    /// <summary>
+    /// Delivers a <c>refund.requested</c> command to PaymentService's own
+    /// handler (as resolved from its DI container), like the consumer does.
+    /// </summary>
+    private async Task<RefundCommandDisposition> HandleCommandAsync(
+        Payment payment,
+        Guid refundId,
+        decimal amount)
+    {
+        var command = new RefundRequested(
+            Guid.NewGuid(), refundId, payment.Id, payment.OrderId, amount, "EUR", DateTime.UtcNow);
+
+        await using var scope = _payments.Services.CreateAsyncScope();
+
+        return await scope.ServiceProvider
+            .GetRequiredService<RefundRequestedHandler>()
+            .HandleAsync(
+                command.MessageId.ToString(),
+                nameof(RefundRequested),
+                JsonSerializer.SerializeToUtf8Bytes(command),
+                CancellationToken.None);
     }
 
     private IReadOnlyList<ProviderRefund> ProviderRefunds(Payment payment) =>
@@ -217,6 +242,51 @@ public sealed class RefundChainTests(SqlServerFixture sqlServer) : IAsyncLifetim
         Assert.Equal(RefundRequestStatus.Existing, retry.Status);
         Assert.Equal(RefundStatus.Pending, retry.Refund!.Status);
         Assert.Equal(20m, await _db.ReservedAsync(payment.Id));
+    }
+
+    [Fact]
+    public async Task RefundCommand_ThroughTheRealProvider_RefundsOnce_AndAnnouncesTheSuccess()
+    {
+        var payment = await PayAsync(100m);
+        var refundId = Guid.NewGuid();
+
+        Assert.Equal(RefundCommandDisposition.Ack, await HandleCommandAsync(payment, refundId, 60m));
+        Assert.Equal(RefundCommandDisposition.Ack, await HandleCommandAsync(payment, refundId, 60m));
+
+        var providerRefund = Assert.Single(ProviderRefunds(payment));
+        Assert.Equal(refundId, providerRefund.RefundId);
+        Assert.Equal(60m, providerRefund.Amount);
+        await RefundAssert.SingleSucceededEventAsync(_db, refundId);
+    }
+
+    [Fact]
+    public async Task RefundCommand_DeclinedByTheRealProvider_AnnouncesTheFailure()
+    {
+        var payment = await PayAsync(100m);
+        var refundId = Guid.NewGuid();
+
+        Assert.Equal(RefundCommandDisposition.Ack, await HandleCommandAsync(payment, refundId, DeclinedAmount));
+
+        Assert.Equal(RefundStatus.Failed, (await _db.ReadRefundAsync(refundId))!.Status);
+        Assert.Equal(0m, await _db.ReservedAsync(payment.Id));
+        await RefundAssert.SingleFailedEventAsync(_db, refundId, "Refund.Declined");
+    }
+
+    [Fact]
+    public async Task RefundCommand_WithALostProviderResponse_IsRetried_AndRefundsOnce()
+    {
+        var payment = await PayAsync(100m);
+        var refundId = Guid.NewGuid();
+        _faults.LoseNextResponse();
+
+        Assert.Equal(RefundCommandDisposition.Retry, await HandleCommandAsync(payment, refundId, 60m));
+        Assert.Empty(await _db.ReadOutcomeEventsAsync(refundId));
+
+        Assert.Equal(RefundCommandDisposition.Ack, await HandleCommandAsync(payment, refundId, 60m));
+
+        var providerRefund = Assert.Single(ProviderRefunds(payment));
+        Assert.Equal(refundId, providerRefund.RefundId);
+        await RefundAssert.SingleSucceededEventAsync(_db, refundId);
     }
 
     private sealed class ProviderFaults
