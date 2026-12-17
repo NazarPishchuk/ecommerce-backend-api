@@ -1,4 +1,4 @@
-using ECommerce.Application.Authentication;
+﻿using ECommerce.Application.Authentication;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Mapping;
 using ECommerce.Application.Orders;
@@ -7,6 +7,7 @@ using ECommerce.Infrastructure.Authentication;
 using ECommerce.Infrastructure.Identity;
 using ECommerce.Infrastructure.Messaging;
 using ECommerce.Infrastructure.Messaging.Payments;
+using ECommerce.Infrastructure.Messaging.Refunds;
 using ECommerce.Infrastructure.Orders;
 using ECommerce.Infrastructure.Payments;
 using ECommerce.Infrastructure.Persistence;
@@ -369,6 +370,7 @@ if (builder.Environment.IsDevelopment())
 }
 
 builder.Services.AddScoped<PaymentEventHandler>();
+builder.Services.AddScoped<RefundEventHandler>();
 builder.Services.AddHostedService<PaymentEventsConsumer>();
 
 var app = builder.Build();

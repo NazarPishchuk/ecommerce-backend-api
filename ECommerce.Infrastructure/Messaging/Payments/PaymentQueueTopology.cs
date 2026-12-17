@@ -78,5 +78,18 @@ public static class PaymentQueueTopology
             exchange: exchangeName,
             routingKey: MessageRoutingKeys.PaymentFailed,
             cancellationToken: cancellationToken);
+
+        // Refund outcomes from PaymentService share the queue (and its DLQ).
+        await channel.QueueBindAsync(
+            queue: QueueName,
+            exchange: exchangeName,
+            routingKey: MessageRoutingKeys.RefundSucceeded,
+            cancellationToken: cancellationToken);
+
+        await channel.QueueBindAsync(
+            queue: QueueName,
+            exchange: exchangeName,
+            routingKey: MessageRoutingKeys.RefundFailed,
+            cancellationToken: cancellationToken);
     }
 }
