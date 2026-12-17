@@ -225,6 +225,34 @@ public class OrderRepository(
         return affectedRows > 0;
     }
 
+    /// <summary>Seller orders whose parent order has been paid.</summary>
+    private static readonly Expression<Func<SellerOrder, bool>> IsVisibleToSeller =
+        sellerOrder =>
+            sellerOrder.Order.PaymentStatus == OrderPaymentStatus.Paid ||
+            sellerOrder.Order.PaymentStatus == OrderPaymentStatus.PartiallyRefunded ||
+            sellerOrder.Order.PaymentStatus == OrderPaymentStatus.Refunded;
+
+    /// <summary>
+    /// The seller may still act: they own the seller order and are not
+    /// banned, and the order is active and paid or partially refunded.
+    /// </summary>
+    private IQueryable<SellerOrder> ActionableSellerOrder(int id, string userId)
+    {
+        return dbContext.SellerOrders
+            .Where(x =>
+                x.Id == id &&
+                x.SellerProfile != null &&
+                x.SellerProfile.UserId == userId &&
+                dbContext.Users.Any(user =>
+                    user.Id == userId &&
+                    !user.IsSellerBanned) &&
+                x.Status == SellerOrderStatus.Pending &&
+                (x.Order.PaymentStatus == OrderPaymentStatus.Paid ||
+                 x.Order.PaymentStatus == OrderPaymentStatus.PartiallyRefunded) &&
+                (x.Order.Status == OrderStatus.Pending ||
+                 x.Order.Status == OrderStatus.Processing));
+    }
+
     public async Task<IReadOnlyList<SellerOrder>> GetSellerOrdersByUserIdAsync(
         string userId,
         CancellationToken cancellationToken)
@@ -236,6 +264,7 @@ public class OrderRepository(
             .Where(x =>
                 x.SellerProfile != null &&
                 x.SellerProfile.UserId == userId)
+            .Where(IsVisibleToSeller)
             .OrderByDescending(x => x.Order.CreatedAt)
             .ToListAsync(cancellationToken);
     }
@@ -249,6 +278,7 @@ public class OrderRepository(
             .AsNoTracking()
             .Include(x => x.Order)
             .Include(x => x.OrderItems)
+            .Where(IsVisibleToSeller)
             .FirstOrDefaultAsync(
                 x =>
                     x.Id == id &&
@@ -257,20 +287,25 @@ public class OrderRepository(
                 cancellationToken);
     }
 
+    public async Task<Order?> LockOrderAsync(
+        int orderId,
+        CancellationToken cancellationToken)
+    {
+        var orders = await dbContext.Orders
+            .FromSql($"SELECT * FROM [Orders] WITH (UPDLOCK, ROWLOCK) WHERE [Id] = {orderId}")
+            .AsNoTracking()
+            .TagWith(OrderQueryTags.Lock)
+            .ToListAsync(cancellationToken);
+
+        return orders.SingleOrDefault();
+    }
+
     public async Task<bool> TryConfirmSellerOrderAsync(
         int id,
         string userId,
         CancellationToken cancellationToken)
     {
-        var affectedRows = await dbContext.SellerOrders
-            .Where(x =>
-                x.Id == id &&
-                x.SellerProfile != null &&
-                x.SellerProfile.UserId == userId &&
-                x.Status == SellerOrderStatus.Pending &&
-                x.Order.PaymentStatus == OrderPaymentStatus.Paid &&
-                (x.Order.Status == OrderStatus.Pending ||
-                 x.Order.Status == OrderStatus.Processing))
+        var affectedRows = await ActionableSellerOrder(id, userId)
             .ExecuteUpdateAsync(
                 setters => setters.SetProperty(
                     x => x.Status,
@@ -309,21 +344,18 @@ public class OrderRepository(
     public async Task<bool> TryRejectSellerOrderAsync(
         int id,
         string userId,
+        Guid refundId,
         CancellationToken cancellationToken)
     {
-        var affectedRows = await dbContext.SellerOrders
+        var affectedRows = await ActionableSellerOrder(id, userId)
             .Where(x =>
-                x.Id == id &&
-                x.SellerProfile != null &&
-                x.SellerProfile.UserId == userId &&
-                x.Status == SellerOrderStatus.Pending &&
-                x.Order.PaymentStatus == OrderPaymentStatus.Paid &&
-                (x.Order.Status == OrderStatus.Pending ||
-                 x.Order.Status == OrderStatus.Processing))
+                x.RefundStatus == SellerOrderRefundStatus.None &&
+                x.RefundId == null)
             .ExecuteUpdateAsync(
-                setters => setters.SetProperty(
-                    x => x.Status,
-                    SellerOrderStatus.Rejected),
+                setters => setters
+                    .SetProperty(x => x.Status, SellerOrderStatus.Rejected)
+                    .SetProperty(x => x.RefundId, refundId)
+                    .SetProperty(x => x.RefundStatus, SellerOrderRefundStatus.Pending),
                 cancellationToken);
 
         return affectedRows == 1;

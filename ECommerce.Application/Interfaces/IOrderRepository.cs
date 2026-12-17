@@ -91,23 +91,51 @@ public interface IOrderRepository
         int orderId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Seller orders of the seller whose parent order has been paid (paid,
+    /// partially refunded or refunded). Unpaid orders are not visible.
+    /// </summary>
     Task<IReadOnlyList<SellerOrder>> GetSellerOrdersByUserIdAsync(
         string userId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// A seller order of the seller, only if its parent order has been paid
+    /// (same visibility as <see cref="GetSellerOrdersByUserIdAsync"/>).
+    /// </summary>
     Task<SellerOrder?> GetSellerOrderByIdAndUserIdAsync(
         int id,
         string userId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Reads the order with an update lock held until the transaction ends.
+    /// Every transaction that changes a seller order of the order, or the
+    /// order's payment status after payment, takes this lock first, so they
+    /// run one after another and always lock in the same order.
+    /// </summary>
+    Task<Order?> LockOrderAsync(
+        int orderId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Pending → Confirmed, if the seller owns it, is not banned and the
+    /// order is active and paid (or partially refunded).
+    /// </summary>
     Task<bool> TryConfirmSellerOrderAsync(
         int id,
         string userId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Pending → Rejected with a pending refund <paramref name="refundId"/>,
+    /// under the same conditions as a confirmation, and only if no refund
+    /// was requested for it yet.
+    /// </summary>
     Task<bool> TryRejectSellerOrderAsync(
         int id,
         string userId,
+        Guid refundId,
         CancellationToken cancellationToken);
 
     Task RecalculateOrderStatusAsync(

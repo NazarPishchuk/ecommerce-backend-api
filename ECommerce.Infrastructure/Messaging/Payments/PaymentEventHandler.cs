@@ -70,8 +70,12 @@ public sealed class PaymentEventHandler(
                 if (order is null)
                     return PaymentEventHandlingResult.OrderNotFound;
 
+                // Paid once: later refunds move it to (partially) refunded,
+                // and the same payment event can still be redelivered.
                 if (currencyMatches &&
-                    order.PaymentStatus == OrderPaymentStatus.Paid &&
+                    order.PaymentStatus is OrderPaymentStatus.Paid
+                        or OrderPaymentStatus.PartiallyRefunded
+                        or OrderPaymentStatus.Refunded &&
                     order.PaymentId == message.PaymentId &&
                     order.PaidAtUtc == paidAtUtc &&
                     order.TotalAmount == message.Amount)

@@ -41,8 +41,9 @@ public sealed class RabbitMqPublisher(IOptions<RabbitMqOptions> options)
         }
     }
 
-    public async Task PublishAsync(Guid messageId, 
-        string routingKey, 
+    public async Task PublishAsync(Guid messageId,
+        string type,
+        string routingKey,
         string payload, 
         CancellationToken cancellationToken)
     {
@@ -60,6 +61,7 @@ public sealed class RabbitMqPublisher(IOptions<RabbitMqOptions> options)
         var properties = new BasicProperties
         {
             MessageId = messageId.ToString(),
+            Type = type,
             ContentType = "application/json",
             DeliveryMode = DeliveryModes.Persistent
         };
