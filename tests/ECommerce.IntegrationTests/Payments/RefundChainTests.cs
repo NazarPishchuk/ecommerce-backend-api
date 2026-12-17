@@ -1,34 +1,29 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using ECommerce.FakePaymentProvider.Entities;
 using ECommerce.IntegrationTests.Infrastructure;
 using ECommerce.PaymentService.Configuration;
 using ECommerce.PaymentService.Domain;
-using ECommerce.PaymentService.DTOs;
 using ECommerce.PaymentService.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using ProviderClient = ECommerce.PaymentService.Providers.FakePaymentProvider;
+using RefundRequestStatus = ECommerce.PaymentService.Services.RefundRequestStatus;
 
 namespace ECommerce.IntegrationTests.Payments;
 
 /// <summary>
-/// Refunds through the real chain: PaymentService's HTTP API → its real
-/// provider client (with the merchant key) → the real FakePaymentProvider.
+/// Refunds through the real chain: PaymentService's refund service (as
+/// resolved from its DI container) → its real provider client (with the
+/// merchant key) → the real FakePaymentProvider.
 /// Payments are paid first through the provider's checkout and webhook.
 /// </summary>
 [Collection(SqlServerCollection.Name)]
 public sealed class RefundChainTests(SqlServerFixture sqlServer) : IAsyncLifetime
 {
     private const decimal DeclinedAmount = 1.23m;
-
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        Converters = { new JsonStringEnumConverter() }
-    };
 
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
     private readonly ProviderFaults _faults = new();
@@ -96,21 +91,20 @@ public sealed class RefundChainTests(SqlServerFixture sqlServer) : IAsyncLifetim
         return payment;
     }
 
-    private async Task<(HttpStatusCode Status, RefundDto? Refund, string Body)> RefundAsync(
+    /// <summary>
+    /// Requests a refund through PaymentService's own refund service (the
+    /// path the refund command consumer uses), with the real provider client.
+    /// </summary>
+    private async Task<RefundRequestResult> RefundAsync(
         Guid paymentId,
         Guid refundId,
         decimal amount)
     {
-        using var response = await _client.PostAsJsonAsync(
-            $"api/payments/{paymentId}/refunds",
-            new { refundId, amount, currency = "EUR" });
+        await using var scope = _payments.Services.CreateAsyncScope();
 
-        var body = await response.Content.ReadAsStringAsync();
-        var refund = response.IsSuccessStatusCode
-            ? JsonSerializer.Deserialize<RefundDto>(body, JsonOptions)
-            : null;
-
-        return (response.StatusCode, refund, body);
+        return await scope.ServiceProvider
+            .GetRequiredService<IRefundService>()
+            .RequestRefundAsync(paymentId, refundId, amount, "EUR");
     }
 
     private IReadOnlyList<ProviderRefund> ProviderRefunds(Payment payment) =>
@@ -127,13 +121,12 @@ public sealed class RefundChainTests(SqlServerFixture sqlServer) : IAsyncLifetim
         var rest = await RefundAsync(payment.Id, Guid.NewGuid(), 70m);
         var beyond = await RefundAsync(payment.Id, Guid.NewGuid(), 0.01m);
 
-        Assert.Equal(HttpStatusCode.Created, first.Status);
+        Assert.Equal(RefundRequestStatus.Created, first.Status);
         Assert.Equal(RefundStatus.Succeeded, first.Refund!.Status);
-        Assert.Equal(HttpStatusCode.OK, repeated.Status);
+        Assert.Equal(RefundRequestStatus.Existing, repeated.Status);
         Assert.Equal(first.Refund, repeated.Refund);
         Assert.Equal(RefundStatus.Succeeded, rest.Refund!.Status);
-        Assert.Equal(HttpStatusCode.Conflict, beyond.Status);
-        Assert.Contains("Refund.ExceedsRefundableAmount", beyond.Body);
+        Assert.Equal(RefundRequestStatus.ExceedsRefundableAmount, beyond.Status);
 
         // The provider refunded exactly the two accepted refunds, once each.
         var providerRefunds = ProviderRefunds(payment);
@@ -156,7 +149,7 @@ public sealed class RefundChainTests(SqlServerFixture sqlServer) : IAsyncLifetim
         var declined = await RefundAsync(payment.Id, declinedId, DeclinedAmount);
         var full = await RefundAsync(payment.Id, Guid.NewGuid(), 100m);
 
-        Assert.Equal(HttpStatusCode.Created, declined.Status);
+        Assert.Equal(RefundRequestStatus.Created, declined.Status);
         Assert.Equal(RefundStatus.Failed, declined.Refund!.Status);
         Assert.Equal("Refund.Declined", declined.Refund.FailureCode);
         Assert.Equal(RefundStatus.Succeeded, full.Refund!.Status);
@@ -180,7 +173,7 @@ public sealed class RefundChainTests(SqlServerFixture sqlServer) : IAsyncLifetim
         // With the right key, a repeated request completes the same refund.
         var retry = await RefundAsync(payment.Id, refundId, 40m);
 
-        Assert.Equal(HttpStatusCode.OK, retry.Status);
+        Assert.Equal(RefundRequestStatus.Existing, retry.Status);
         Assert.Equal(RefundStatus.Succeeded, retry.Refund!.Status);
         Assert.Single(ProviderRefunds(payment));
     }
@@ -194,13 +187,13 @@ public sealed class RefundChainTests(SqlServerFixture sqlServer) : IAsyncLifetim
 
         var lost = await RefundAsync(payment.Id, refundId, 60m);
 
-        Assert.Equal(HttpStatusCode.Created, lost.Status);
+        Assert.Equal(RefundRequestStatus.Created, lost.Status);
         Assert.Equal(RefundStatus.Pending, lost.Refund!.Status);
         Assert.Single(ProviderRefunds(payment));
 
         var retry = await RefundAsync(payment.Id, refundId, 60m);
 
-        Assert.Equal(HttpStatusCode.OK, retry.Status);
+        Assert.Equal(RefundRequestStatus.Existing, retry.Status);
         Assert.Equal(RefundStatus.Succeeded, retry.Refund!.Status);
         var providerRefund = Assert.Single(ProviderRefunds(payment));
         Assert.Equal(60m, providerRefund.Amount);
@@ -216,9 +209,9 @@ public sealed class RefundChainTests(SqlServerFixture sqlServer) : IAsyncLifetim
         var result = await RefundAsync(payment.Id, refundId, 20m);
         var retry = await RefundAsync(payment.Id, refundId, 20m);
 
-        Assert.Equal(HttpStatusCode.Created, result.Status);
+        Assert.Equal(RefundRequestStatus.Created, result.Status);
         Assert.Equal(RefundStatus.Pending, result.Refund!.Status);
-        Assert.Equal(HttpStatusCode.OK, retry.Status);
+        Assert.Equal(RefundRequestStatus.Existing, retry.Status);
         Assert.Equal(RefundStatus.Pending, retry.Refund!.Status);
         Assert.Equal(20m, await _db.ReservedAsync(payment.Id));
     }

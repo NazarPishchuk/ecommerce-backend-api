@@ -1,14 +1,15 @@
 namespace ECommerce.Contracts.Payments;
 
 /// <summary>
-/// Machine-readable business error codes returned by PaymentService's
-/// refund endpoint (HTTP 404/409 with a <c>code</c> field). Nothing is
-/// stored for such a request. Any other failure is a transport failure for
-/// the caller, which should repeat the request with the same refund id.
+/// Machine-readable codes of refund requests that PaymentService rejects
+/// before any money moves. <see cref="ExceedsRefundableAmount"/> is stored as
+/// the failure code of a terminal Failed refund and published in
+/// <c>RefundFailed</c>; the other codes describe requests that contradict the
+/// stored payment or refund and are dead-lettered for manual handling.
 /// </summary>
-public static class RefundApiErrorCodes
+public static class RefundRejectionCodes
 {
-    /// <summary>No payment exists with the given id (HTTP 404).</summary>
+    /// <summary>No payment exists with the given id.</summary>
     public const string PaymentNotFound =
         "Refund.PaymentNotFound";
 
