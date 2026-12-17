@@ -13,6 +13,12 @@ public class GetSellerOrderDetailsDto
     public decimal TotalAmount { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
+    /// <summary>Refund of this seller order (None unless it was rejected after payment).</summary>
+    public SellerOrderRefundStatus RefundStatus { get; set; }
+
+    /// <summary>When the refund succeeded.</summary>
+    public DateTimeOffset? RefundedAtUtc { get; set; }
+
     public IReadOnlyList<GetOrderItemDto> OrderItems { get; set; }
         = new List<GetOrderItemDto>();
 }

@@ -26,6 +26,12 @@ public sealed class SqlCommandGate : DbCommandInterceptor
     /// </summary>
     public const string OutboxInsert = "Outbox.Insert";
 
+    /// <summary>A <c>SaveChanges</c> batch that inserts an inbox message.</summary>
+    public const string InboxInsert = "Inbox.Insert";
+
+    /// <summary>A conditional update of seller orders (<c>ExecuteUpdate</c>).</summary>
+    public const string SellerOrderUpdate = "SellerOrder.Update";
+
     private readonly ConcurrentQueue<Hold> _holds = new();
     private readonly ConcurrentQueue<(string Tag, Exception Exception)> _failures = new();
 
@@ -142,6 +148,15 @@ public sealed class SqlCommandGate : DbCommandInterceptor
         if (sql.Contains("INSERT INTO [OutboxMessages]", StringComparison.Ordinal))
             return OutboxInsert;
 
+        if (sql.Contains("INSERT INTO [InboxMessages]", StringComparison.Ordinal))
+            return InboxInsert;
+
+        if (sql.StartsWith("UPDATE [s]", StringComparison.Ordinal) &&
+            sql.Contains("FROM [SellerOrders] AS [s]", StringComparison.Ordinal))
+        {
+            return SellerOrderUpdate;
+        }
+
         foreach (var line in command.CommandText.Split('\n'))
         {
             var trimmed = line.Trim();
@@ -151,8 +166,11 @@ public sealed class SqlCommandGate : DbCommandInterceptor
 
             var tag = trimmed[3..];
 
-            if (tag.StartsWith("Refund.", StringComparison.Ordinal))
+            if (tag.StartsWith("Refund.", StringComparison.Ordinal) ||
+                tag.StartsWith("Order.", StringComparison.Ordinal))
+            {
                 return tag;
+            }
         }
 
         return null;

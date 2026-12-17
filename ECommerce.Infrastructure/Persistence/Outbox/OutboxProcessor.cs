@@ -52,6 +52,7 @@ public sealed class OutboxProcessor(
         {
             await publisher.PublishAsync(
                 message.Id,
+                message.Type,
                 message.RoutingKey,
                 message.Payload,
                 cancellationToken);

@@ -1,4 +1,4 @@
-using ECommerce.Application.Interfaces;
+﻿using ECommerce.Application.Interfaces;
 using ECommerce.Application.Results;
 using ECommerce.Domain.Enums;
 using ECommerce.IntegrationTests.Infrastructure;
@@ -35,19 +35,19 @@ public sealed class SellerConfirmTests(SqlServerFixture sqlServer)
     }
 
     [Fact]
-    public async Task Confirm_UnpaidOrder_IsRejected()
+    public async Task Confirm_UnpaidOrder_IsNotFound()
     {
         var (shop, orderId) = await Host.CreateOrderAsync();
         var sellerOrderId = await GetSellerOrderIdAsync(orderId);
 
         var result = await ConfirmAsync(sellerOrderId, shop.SellerId);
 
-        Assert.Equal("SellerOrder.PaymentRequired", result.Error!.Code);
+        Assert.Equal("SellerOrder.NotFound", result.Error!.Code);
         Assert.Equal(SellerOrderStatus.Pending, await GetSellerOrderStatusAsync(sellerOrderId));
     }
 
     [Fact]
-    public async Task Confirm_WhilePaymentPending_IsRejected()
+    public async Task Confirm_WhilePaymentPending_IsNotFound()
     {
         var (shop, orderId) = await Host.CreateOrderAsync();
         await Host.PayAsync(orderId, shop.CustomerId);
@@ -55,7 +55,7 @@ public sealed class SellerConfirmTests(SqlServerFixture sqlServer)
 
         var result = await ConfirmAsync(sellerOrderId, shop.SellerId);
 
-        Assert.Equal("SellerOrder.PaymentRequired", result.Error!.Code);
+        Assert.Equal("SellerOrder.NotFound", result.Error!.Code);
         Assert.Equal(SellerOrderStatus.Pending, await GetSellerOrderStatusAsync(sellerOrderId));
     }
 

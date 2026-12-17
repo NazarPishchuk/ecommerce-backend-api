@@ -1,4 +1,4 @@
-using ECommerce.Application.Interfaces;
+﻿using ECommerce.Application.Interfaces;
 using ECommerce.Application.Mapping;
 using ECommerce.Application.Orders;
 using ECommerce.Application.Results;
@@ -9,8 +9,11 @@ using ECommerce.Domain.Enums;
 using ECommerce.Infrastructure.Identity;
 using ECommerce.Infrastructure.Messaging.Payments;
 using ECommerce.Infrastructure.Orders;
+using System.Text.Json;
 using ECommerce.Infrastructure.Persistence;
+using ECommerce.Infrastructure.Persistence.Outbox;
 using ECommerce.Infrastructure.Persistence.Repositories;
+using ECommerce.IntegrationTests.Payments;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -32,9 +35,11 @@ public sealed class ApiTestHost : IAsyncDisposable
         FakePaymentGateway gateway,
         FakeTimeProvider time,
         OrderReservationOptions reservation,
-        StockFaults stockFaults)
+        StockFaults stockFaults,
+        SqlCommandGate gate)
     {
         _services = services;
+        Gate = gate;
         PaymentGateway = gateway;
         Clock = time;
         Reservation = reservation;
@@ -56,6 +61,14 @@ public sealed class ApiTestHost : IAsyncDisposable
     /// </summary>
     public StockFaults StockFaults { get; }
 
+    /// <summary>
+    /// Observes, holds or fails tagged SQL commands of every operation
+    /// (attached to each scope's <see cref="ECommerceDbContext"/>).
+    /// </summary>
+    public SqlCommandGate Gate { get; }
+
+    public string ConnectionString { get; private init; } = null!;
+
     public static async Task<ApiTestHost> CreateAsync(
         string connectionString,
         Action<IServiceCollection>? configure = null)
@@ -64,12 +77,13 @@ public sealed class ApiTestHost : IAsyncDisposable
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var reservation = new OrderReservationOptions();
         var stockFaults = new StockFaults();
+        var gate = new SqlCommandGate();
 
         var services = new ServiceCollection();
 
         services.AddLogging();
         services.AddDbContext<ECommerceDbContext>(options =>
-            options.UseSqlServer(connectionString));
+            options.UseSqlServer(connectionString).AddInterceptors(gate));
         services.AddScoped<IUnitOfWork>(sp =>
             sp.GetRequiredService<ECommerceDbContext>());
         services.AddScoped<ICartRepository, CartRepository>();
@@ -79,6 +93,7 @@ public sealed class ApiTestHost : IAsyncDisposable
             stockFaults));
         services.AddScoped<ISellerProfileRepository, SellerProfileRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
+        services.AddScoped<IOutboxWriter, OutboxWriter>();
         services.AddScoped<IOrderService, OrderService>();
         services.AddScoped<IOrderPaymentService, OrderPaymentService>();
         services.AddScoped<PaymentEventHandler>();
@@ -98,7 +113,10 @@ public sealed class ApiTestHost : IAsyncDisposable
                 .Database.MigrateAsync();
         }
 
-        return new ApiTestHost(provider, gateway, time, reservation, stockFaults);
+        return new ApiTestHost(provider, gateway, time, reservation, stockFaults, gate)
+        {
+            ConnectionString = connectionString
+        };
     }
 
     /// <summary>
@@ -428,6 +446,84 @@ public sealed class ApiTestHost : IAsyncDisposable
             DateTime.UtcNow);
     }
 
+    /// <summary>
+    /// Creates one seller per entry of <paramref name="cartQuantities"/>
+    /// (product price 10), checks out and pays the order: it is Paid, with
+    /// one pending seller order per seller.
+    /// </summary>
+    public async Task<PaidOrder> CreatePaidOrderAsync(int stock, params int[] cartQuantities)
+    {
+        var (customerId, productIds, orderId) = await CreateMultiSellerOrderAsync(stock, cartQuantities);
+
+        var paymentId = (await PayAsync(orderId, customerId)).Value!.PaymentId;
+        var total = cartQuantities.Sum(quantity => quantity * 10m);
+        var paid = await PublishAsync(Succeeded(orderId, paymentId, total));
+        Assert.Equal(PaymentEventHandlingResult.Processed, paid);
+
+        var sellerOrders = await QueryAsync(async db =>
+        {
+            var rows = await db.SellerOrders
+                .AsNoTracking()
+                .Where(sellerOrder => sellerOrder.OrderId == orderId)
+                .Select(sellerOrder => new
+                {
+                    sellerOrder.Id,
+                    SellerId = sellerOrder.SellerProfile!.UserId,
+                    ProductId = sellerOrder.OrderItems.Select(item => item.ProductId).Single(),
+                    Amount = sellerOrder.OrderItems.Sum(item => item.UnitPrice * item.Quantity)
+                })
+                .ToListAsync();
+
+            return rows
+                .OrderBy(row => Array.IndexOf(productIds, row.ProductId))
+                .Select(row => new PaidSellerOrder(row.Id, row.SellerId, row.ProductId, row.Amount))
+                .ToList();
+        });
+
+        return new PaidOrder(customerId, orderId, paymentId, total, sellerOrders);
+    }
+
+    public Task<Result> RejectAsync(int sellerOrderId, string sellerId)
+    {
+        return RunAsync<IOrderService, Result>(service =>
+            service.RejectSellerOrderAsync(sellerOrderId, sellerId, CancellationToken.None));
+    }
+
+    public Task<Result> ConfirmAsync(int sellerOrderId, string sellerId)
+    {
+        return RunAsync<IOrderService, Result>(service =>
+            service.ConfirmSellerOrderAsync(sellerOrderId, sellerId, CancellationToken.None));
+    }
+
+    public Task<SellerOrder> GetSellerOrderAsync(int sellerOrderId)
+    {
+        return QueryAsync(db => db.SellerOrders
+            .AsNoTracking()
+            .SingleAsync(sellerOrder => sellerOrder.Id == sellerOrderId));
+    }
+
+    /// <summary>The <c>refund.requested</c> outbox rows of an order, oldest first.</summary>
+    public async Task<IReadOnlyList<(OutboxMessage Message, RefundRequested Command)>> GetRefundRequestsAsync(int orderId)
+    {
+        var messages = await QueryAsync(db => db.OutboxMessages
+            .AsNoTracking()
+            .Where(message => message.RoutingKey == MessageRoutingKeys.RefundRequested)
+            .OrderBy(message => message.OccurredAtUtc)
+            .ToListAsync());
+
+        return messages
+            .Select(message => (message, JsonSerializer.Deserialize<RefundRequested>(message.Payload)!))
+            .Where(pair => pair.Item2.OrderId == orderId)
+            .ToList();
+    }
+
+    public Task SetSellerBannedAsync(string sellerId, bool banned)
+    {
+        return QueryAsync(db => db.Users
+            .Where(user => user.Id == sellerId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsSellerBanned, banned)));
+    }
+
     public ValueTask DisposeAsync() => _services.DisposeAsync();
 
     private static ApplicationUser NewUser(string name)
@@ -446,6 +542,15 @@ public sealed class ApiTestHost : IAsyncDisposable
         };
     }
 }
+
+public sealed record PaidSellerOrder(int Id, string SellerId, int ProductId, decimal Amount);
+
+public sealed record PaidOrder(
+    string CustomerId,
+    int OrderId,
+    Guid PaymentId,
+    decimal Total,
+    IReadOnlyList<PaidSellerOrder> SellerOrders);
 
 public sealed record ShopFixture(
     string CustomerId,

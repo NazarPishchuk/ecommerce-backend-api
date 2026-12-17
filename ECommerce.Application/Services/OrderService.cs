@@ -4,7 +4,9 @@ using ECommerce.Application.DTOs.Orders.Customer;
 using ECommerce.Application.DTOs.Orders.Seller;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Orders;
+using ECommerce.Application.Payments;
 using ECommerce.Application.Results;
+using ECommerce.Contracts.Messaging;
 using ECommerce.Domain.Entities;
 using ECommerce.Domain.Enums;
 
@@ -16,6 +18,7 @@ public class OrderService(
     IUnitOfWork unitOfWork,
     IProductRepository productRepository,
     IOrderRepository orderRepository,
+    IOutboxWriter outboxWriter,
     IMapper mapper,
     TimeProvider timeProvider,
     OrderReservationOptions reservationOptions) : IOrderService
@@ -444,6 +447,22 @@ public class OrderService(
         return Result<GetSellerOrderDetailsDto>.Success(dto);
     }
 
+    private static readonly Error SellerOrderNotFoundError = new(
+        "SellerOrder.NotFound",
+        ErrorType.NotFound,
+        "Seller order with this id was not found.");
+
+    private static readonly Error SellerOrderConflictError = new(
+        "SellerOrder.Conflict",
+        ErrorType.Conflict,
+        "Seller order is no longer pending.");
+
+    /// <summary>
+    /// Confirms a pending seller order of a paid (or partially refunded)
+    /// order. The order row is locked first, as in every transaction that
+    /// changes its seller orders, so sibling confirmations and rejections
+    /// run one after another; the conditional update decides.
+    /// </summary>
     public async Task<Result> ConfirmSellerOrderAsync(
         int id,
         string userId,
@@ -456,32 +475,18 @@ public class OrderService(
                 cancellationToken);
 
         if (sellerOrder is null)
-        {
-            return Result.Failure(new Error(
-                "SellerOrder.NotFound",
-                ErrorType.NotFound,
-                "Seller order with this id was not found."));
-        }
-
-        if (sellerOrder.Order.PaymentStatus != OrderPaymentStatus.Paid)
-        {
-            return Result.Failure(new Error(
-                "SellerOrder.PaymentRequired",
-                ErrorType.Conflict,
-                "Payment has not been successfully reconciled yet."));
-        }
+            return Result.Failure(SellerOrderNotFoundError);
 
         if (sellerOrder.Status != SellerOrderStatus.Pending)
-        {
-            return Result.Failure(new Error(
-                "SellerOrder.Conflict",
-                ErrorType.Conflict,
-                "Seller order is no longer pending."));
-        }
+            return Result.Failure(SellerOrderConflictError);
 
         await using var transaction =
             await unitOfWork.BeginTransactionAsync(
                 cancellationToken);
+
+        await orderRepository.LockOrderAsync(
+            sellerOrder.OrderId,
+            cancellationToken);
 
         var confirmed =
             await orderRepository.TryConfirmSellerOrderAsync(
@@ -490,12 +495,7 @@ public class OrderService(
                 cancellationToken);
 
         if (!confirmed)
-        {
-            return Result.Failure(new Error(
-                "SellerOrder.Conflict",
-                ErrorType.Conflict,
-                "Seller order is no longer pending."));
-        }
+            return Result.Failure(SellerOrderConflictError);
 
         await orderRepository.RecalculateOrderStatusAsync(
             sellerOrder.OrderId,
@@ -507,6 +507,15 @@ public class OrderService(
         return Result.Success();
     }
 
+    /// <summary>
+    /// Rejects a pending seller order of a paid (or partially refunded)
+    /// order and requests its refund, in one local transaction: lock the
+    /// order row; reject with a new refund id (conditional update, so only
+    /// one rejection wins); return the stock once, per product in ascending
+    /// id order; write the <see cref="RefundRequested"/> command to the
+    /// outbox; recalculate the order status. Nothing is sent before commit:
+    /// the outbox publishes the command afterwards.
+    /// </summary>
     public async Task<Result> RejectSellerOrderAsync(
         int id,
         string userId,
@@ -519,53 +528,60 @@ public class OrderService(
                 cancellationToken);
 
         if (sellerOrder is null)
-        {
-            return Result.Failure(new Error(
-                "SellerOrder.NotFound",
-                ErrorType.NotFound,
-                "Seller order with this id was not found."));
-        }
-
-        if (sellerOrder.Order.PaymentStatus != OrderPaymentStatus.Paid)
-        {
-            return Result.Failure(new Error(
-                "SellerOrder.PaymentRequired",
-                ErrorType.Conflict,
-                "Payment has not been successfully reconciled yet."));
-        }
+            return Result.Failure(SellerOrderNotFoundError);
 
         if (sellerOrder.Status != SellerOrderStatus.Pending)
-        {
-            return Result.Failure(new Error(
-                "SellerOrder.Conflict",
-                ErrorType.Conflict,
-                "Seller order is no longer pending."));
-        }
+            return Result.Failure(SellerOrderConflictError);
 
         await using var transaction =
             await unitOfWork.BeginTransactionAsync(
                 cancellationToken);
 
-        var rejected = await orderRepository.TryRejectSellerOrderAsync(
-            id, 
-            userId, 
+        var order = await orderRepository.LockOrderAsync(
+            sellerOrder.OrderId,
             cancellationToken);
 
-        if (!rejected)
+        var refundId = Guid.NewGuid();
+
+        if (order?.PaymentId is not { } paymentId ||
+            !await orderRepository.TryRejectSellerOrderAsync(
+                id,
+                userId,
+                refundId,
+                cancellationToken))
         {
-            return Result.Failure(new Error(
-                "SellerOrder.Conflict",
-                ErrorType.Conflict,
-                "Seller order is no longer pending."));
+            return Result.Failure(SellerOrderConflictError);
         }
 
-        foreach(var orderItem in sellerOrder.OrderItems)
+        var stockToReturn = sellerOrder.OrderItems
+            .GroupBy(item => item.ProductId)
+            .OrderBy(group => group.Key);
+
+        foreach (var product in stockToReturn)
         {
             await productRepository.IncreaseStockAsync(
-                orderItem.ProductId,
-                orderItem.Quantity,
+                product.Key,
+                product.Sum(item => item.Quantity),
                 cancellationToken);
         }
+
+        // The amount paid for this seller order: the price snapshot of its items.
+        var amount = sellerOrder.OrderItems.Sum(item => item.UnitPrice * item.Quantity);
+        var messageId = Guid.NewGuid();
+
+        outboxWriter.Add(
+            messageId,
+            new RefundRequested(
+                messageId,
+                refundId,
+                paymentId,
+                order.Id,
+                amount,
+                PaymentDefaults.Currency,
+                timeProvider.GetUtcNow().UtcDateTime),
+            MessageRoutingKeys.RefundRequested);
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
 
         await orderRepository.RecalculateOrderStatusAsync(
             sellerOrder.OrderId,
