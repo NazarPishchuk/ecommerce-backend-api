@@ -20,6 +20,12 @@ public sealed class SqlCommandGate : DbCommandInterceptor
     /// </summary>
     public const string RefundUpdate = "Refund.Update";
 
+    /// <summary>
+    /// Name given to a <c>SaveChanges</c> batch that inserts an outbox
+    /// message (alone or together with a refund), recognized by its SQL.
+    /// </summary>
+    public const string OutboxInsert = "Outbox.Insert";
+
     private readonly ConcurrentQueue<Hold> _holds = new();
     private readonly ConcurrentQueue<(string Tag, Exception Exception)> _failures = new();
 
@@ -132,6 +138,9 @@ public sealed class SqlCommandGate : DbCommandInterceptor
         {
             return RefundUpdate;
         }
+
+        if (sql.Contains("INSERT INTO [OutboxMessages]", StringComparison.Ordinal))
+            return OutboxInsert;
 
         foreach (var line in command.CommandText.Split('\n'))
         {

@@ -1,4 +1,5 @@
-﻿using ECommerce.IntegrationTests.Infrastructure;
+﻿using ECommerce.Contracts.Payments;
+using ECommerce.IntegrationTests.Infrastructure;
 using ECommerce.PaymentService.Domain;
 using ECommerce.PaymentService.DTOs;
 using ECommerce.PaymentService.Persistence;
@@ -87,12 +88,18 @@ public sealed class RefundConcurrencyTests(SqlServerFixture sqlServer) : IAsyncL
 
         Assert.Equal(RefundRequestStatus.Created, firstResult.Status);
         Assert.Equal(RefundStatus.Succeeded, firstResult.Refund!.Status);
-        Assert.Equal(RefundRequestStatus.ExceedsRefundableAmount, secondResult.Status);
+        RefundAssert.RefusedAsExceeding(secondResult, 50m);
 
-        var refund = Assert.Single(await _db.ReadRefundsAsync(payment.Id));
-        Assert.Equal(70m, refund.Amount);
+        // The refused request is stored as Failed and does not reserve anything.
+        var refunds = await _db.ReadRefundsAsync(payment.Id);
+        Assert.Equal(2, refunds.Count);
+        Assert.Single(refunds, refund => refund.Status == RefundStatus.Succeeded && refund.Amount == 70m);
         Assert.Equal(70m, await _db.ReservedAsync(payment.Id));
         Assert.Equal(1, _provider.FinancialEffects);
+
+        await RefundAssert.SingleSucceededEventAsync(_db, firstResult.Refund.RefundId);
+        await RefundAssert.SingleFailedEventAsync(
+            _db, secondResult.Refund!.RefundId, RefundRejectionCodes.ExceedsRefundableAmount);
     }
 
     [Fact]
@@ -245,9 +252,16 @@ public sealed class RefundConcurrencyTests(SqlServerFixture sqlServer) : IAsyncL
         start.Set();
         var results = await Task.WhenAll(requests);
 
-        Assert.Equal(10, results.Count(result => result.Status == RefundRequestStatus.Created));
-        Assert.Single(results, result => result.Status == RefundRequestStatus.ExceedsRefundableAmount);
+        Assert.All(results, result => Assert.Equal(RefundRequestStatus.Created, result.Status));
+        Assert.Equal(10, results.Count(result => result.Refund!.Status == RefundStatus.Succeeded));
+        var refused = Assert.Single(results, result => result.Refund!.Status == RefundStatus.Failed);
+        RefundAssert.RefusedAsExceeding(refused, 10m);
         Assert.Equal(100m, await _db.ReservedAsync(payment.Id));
+
+        // One outcome event per refund, whichever way it became final.
+        foreach (var result in results)
+            Assert.Single(await _db.ReadOutcomeEventsAsync(result.Refund!.RefundId));
+
         Assert.Equal(10, _provider.FinancialEffects);
         Assert.Equal(100m, _provider.RefundedAmount);
     }
@@ -354,11 +368,17 @@ public sealed class RefundConcurrencyTests(SqlServerFixture sqlServer) : IAsyncL
         }
 
         // The reservation summed while the 60 were still pending: 60 + 50 > 100.
-        Assert.Equal(RefundRequestStatus.ExceedsRefundableAmount, (await reservation).Status);
+        var refused = await reservation;
+        RefundAssert.RefusedAsExceeding(refused, 50m);
         Assert.Equal(RefundStatus.Failed, (await completion).Status);
 
-        var refund = Assert.Single(await _db.ReadRefundsAsync(payment.Id));
-        Assert.Equal(RefundStatus.Failed, refund.Status);
+        var refunds = await _db.ReadRefundsAsync(payment.Id);
+        Assert.Equal(2, refunds.Count);
+        Assert.All(refunds, refund => Assert.Equal(RefundStatus.Failed, refund.Status));
         Assert.Equal(0m, await _db.ReservedAsync(payment.Id));
+
+        await RefundAssert.SingleFailedEventAsync(_db, pendingId, "Refund.Declined");
+        await RefundAssert.SingleFailedEventAsync(
+            _db, refused.Refund!.RefundId, RefundRejectionCodes.ExceedsRefundableAmount);
     }
 }

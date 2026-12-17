@@ -4,7 +4,11 @@ namespace ECommerce.PaymentService.Services;
 
 public enum RefundRequestStatus
 {
-    /// <summary>This request reserved the refund. The DTO holds its current status.</summary>
+    /// <summary>
+    /// This request stored the refund. The DTO holds its current status. A
+    /// request that would exceed the refundable amount is stored directly as
+    /// Failed with <c>Refund.ExceedsRefundableAmount</c>.
+    /// </summary>
     Created,
 
     /// <summary>The refund already existed with the same parameters.</summary>
@@ -18,10 +22,7 @@ public enum RefundRequestStatus
     /// <summary>The payment has not succeeded.</summary>
     PaymentNotRefundable,
 
-    CurrencyMismatch,
-
-    /// <summary>Pending and succeeded refunds plus this one would exceed the payment.</summary>
-    ExceedsRefundableAmount
+    CurrencyMismatch
 }
 
 public sealed record RefundRequestResult(

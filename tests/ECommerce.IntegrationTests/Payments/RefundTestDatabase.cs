@@ -1,5 +1,8 @@
+using System.Text.Json;
+using ECommerce.Contracts.Messaging;
 using ECommerce.PaymentService.Domain;
 using ECommerce.PaymentService.Persistence;
+using ECommerce.PaymentService.Persistence.Outbox;
 using ECommerce.PaymentService.Providers;
 using ECommerce.PaymentService.Services;
 using Microsoft.EntityFrameworkCore;
@@ -97,6 +100,27 @@ public sealed class RefundTestDatabase(string connectionString)
             .ToListAsync();
     }
 
+    /// <summary>
+    /// The <c>RefundSucceeded</c>/<c>RefundFailed</c> outbox messages of one
+    /// refund, in insertion order. Exactly one must exist once it is final.
+    /// </summary>
+    public async Task<List<RefundOutcomeEvent>> ReadOutcomeEventsAsync(Guid refundId)
+    {
+        await using var db = CreateDbContext();
+
+        var messages = await db.OutboxMessages.AsNoTracking()
+            .Where(message =>
+                message.Type == nameof(RefundSucceeded) ||
+                message.Type == nameof(RefundFailed))
+            .OrderBy(message => message.OccurredAtUtc)
+            .ToListAsync();
+
+        return messages
+            .Select(RefundOutcomeEvent.From)
+            .Where(outcome => outcome.RefundId == refundId)
+            .ToList();
+    }
+
     /// <summary>Sum of pending and succeeded refunds: the amount no longer refundable.</summary>
     public async Task<decimal> ReservedAsync(Guid paymentId)
     {
@@ -106,4 +130,20 @@ public sealed class RefundTestDatabase(string connectionString)
             .Where(refund => refund.Status is RefundStatus.Pending or RefundStatus.Succeeded)
             .Sum(refund => refund.Amount);
     }
+}
+
+/// <summary>A refund outcome outbox message with its deserialized payload.</summary>
+public sealed record RefundOutcomeEvent(
+    OutboxMessage Message,
+    RefundSucceeded? Succeeded,
+    RefundFailed? Failed)
+{
+    public Guid RefundId => Succeeded?.RefundId ?? Failed!.RefundId;
+
+    public Guid PayloadMessageId => Succeeded?.MessageId ?? Failed!.MessageId;
+
+    public static RefundOutcomeEvent From(OutboxMessage message) =>
+        message.Type == nameof(RefundSucceeded)
+            ? new(message, JsonSerializer.Deserialize<RefundSucceeded>(message.Payload)!, null)
+            : new(message, null, JsonSerializer.Deserialize<RefundFailed>(message.Payload)!);
 }
