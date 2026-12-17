@@ -1,5 +1,6 @@
 ﻿using System.Text.Json;
 using ECommerce.Contracts.Messaging;
+using ECommerce.Infrastructure.Messaging.Refunds;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -166,11 +167,8 @@ public sealed class PaymentEventsConsumer(
                 await using var scope =
                     scopeFactory.CreateAsyncScope();
 
-                var handler = scope.ServiceProvider
-                    .GetRequiredService<PaymentEventHandler>();
-
                 var result = await DispatchAsync(
-                    handler,
+                    scope.ServiceProvider,
                     delivery,
                     body,
                     cancellationToken);
@@ -233,7 +231,7 @@ public sealed class PaymentEventsConsumer(
     }
 
     private static async Task<PaymentEventHandlingResult> DispatchAsync(
-        PaymentEventHandler handler,
+        IServiceProvider services,
         BasicDeliverEventArgs delivery,
         byte[] body,
         CancellationToken cancellationToken)
@@ -259,7 +257,7 @@ public sealed class PaymentEventsConsumer(
                         return PaymentEventHandlingResult.InvalidPayload;
                     }
 
-                    var result = await handler.HandleAsync(
+                    var result = await services.GetRequiredService<PaymentEventHandler>().HandleAsync(
                         message,
                         cancellationToken);
 
@@ -278,11 +276,45 @@ public sealed class PaymentEventsConsumer(
                         return PaymentEventHandlingResult.InvalidPayload;
                     }
 
-                    var result = await handler.HandleAsync(
+                    var result = await services.GetRequiredService<PaymentEventHandler>().HandleAsync(
                         message,
                         cancellationToken);
 
                     return result;
+                }
+
+            case MessageRoutingKeys.RefundSucceeded:
+                {
+                    var message =
+                        JsonSerializer.Deserialize<RefundSucceeded>(body);
+
+                    if (message is null ||
+                        message.MessageId != messageId ||
+                        delivery.BasicProperties.Type != nameof(RefundSucceeded))
+                    {
+                        return PaymentEventHandlingResult.InvalidPayload;
+                    }
+
+                    return await services.GetRequiredService<RefundEventHandler>().HandleAsync(
+                        message,
+                        cancellationToken);
+                }
+
+            case MessageRoutingKeys.RefundFailed:
+                {
+                    var message =
+                        JsonSerializer.Deserialize<RefundFailed>(body);
+
+                    if (message is null ||
+                        message.MessageId != messageId ||
+                        delivery.BasicProperties.Type != nameof(RefundFailed))
+                    {
+                        return PaymentEventHandlingResult.InvalidPayload;
+                    }
+
+                    return await services.GetRequiredService<RefundEventHandler>().HandleAsync(
+                        message,
+                        cancellationToken);
                 }
 
             default:

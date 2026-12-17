@@ -8,6 +8,7 @@ using ECommerce.Domain.Entities;
 using ECommerce.Domain.Enums;
 using ECommerce.Infrastructure.Identity;
 using ECommerce.Infrastructure.Messaging.Payments;
+using ECommerce.Infrastructure.Messaging.Refunds;
 using ECommerce.Infrastructure.Orders;
 using System.Text.Json;
 using ECommerce.Infrastructure.Persistence;
@@ -97,6 +98,7 @@ public sealed class ApiTestHost : IAsyncDisposable
         services.AddScoped<IOrderService, OrderService>();
         services.AddScoped<IOrderPaymentService, OrderPaymentService>();
         services.AddScoped<PaymentEventHandler>();
+        services.AddScoped<RefundEventHandler>();
         services.AddAutoMapper(_ => { }, typeof(OrderMappingProfile));
         services.AddSingleton<TimeProvider>(time);
         services.AddSingleton(reservation);
@@ -516,6 +518,51 @@ public sealed class ApiTestHost : IAsyncDisposable
             .Where(pair => pair.Item2.OrderId == orderId)
             .ToList();
     }
+
+    public Task<PaymentEventHandlingResult> PublishAsync(RefundSucceeded message)
+    {
+        return RunAsync<RefundEventHandler, PaymentEventHandlingResult>(
+            handler => handler.HandleAsync(message, CancellationToken.None));
+    }
+
+    public Task<PaymentEventHandlingResult> PublishAsync(RefundFailed message)
+    {
+        return RunAsync<RefundEventHandler, PaymentEventHandlingResult>(
+            handler => handler.HandleAsync(message, CancellationToken.None));
+    }
+
+    /// <summary>The <c>refund.requested</c> command written for a rejected seller order.</summary>
+    public async Task<RefundRequested> GetRefundRequestAsync(PaidOrder order, PaidSellerOrder sellerOrder)
+    {
+        var refundId = (await GetSellerOrderAsync(sellerOrder.Id)).RefundId;
+
+        return (await GetRefundRequestsAsync(order.OrderId))
+            .Single(request => request.Command.RefundId == refundId)
+            .Command;
+    }
+
+    public static RefundSucceeded RefundSucceededFor(RefundRequested command, DateTime? completedAtUtc = null) =>
+        new(
+            Guid.NewGuid(),
+            command.RefundId,
+            command.PaymentId,
+            command.OrderId,
+            command.Amount,
+            command.Currency,
+            completedAtUtc ?? new DateTime(2026, 12, 2, 9, 30, 0, DateTimeKind.Utc),
+            DateTime.UtcNow);
+
+    public static RefundFailed RefundFailedFor(RefundRequested command, string failureCode = "Refund.Declined") =>
+        new(
+            Guid.NewGuid(),
+            command.RefundId,
+            command.PaymentId,
+            command.OrderId,
+            command.Amount,
+            command.Currency,
+            failureCode,
+            new DateTime(2026, 12, 2, 9, 30, 0, DateTimeKind.Utc),
+            DateTime.UtcNow);
 
     public Task SetSellerBannedAsync(string sellerId, bool banned)
     {
