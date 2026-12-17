@@ -1,4 +1,5 @@
 ﻿using ECommerce.Domain.Entities;
+using ECommerce.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -27,5 +28,46 @@ public class SellerOrderConfiguration
         builder.Property(x => x.Status)
             .HasConversion<string>()
             .HasMaxLength(50);
+
+        builder.Property(x => x.RefundStatus)
+            .HasConversion<string>()
+            .HasMaxLength(50)
+            .HasDefaultValue(SellerOrderRefundStatus.None)
+            .HasSentinel((SellerOrderRefundStatus)(-1));
+
+        builder.HasIndex(x => x.RefundId)
+            .IsUnique()
+            .HasDatabaseName("IX_SellerOrders_RefundId")
+            .HasFilter("[RefundId] IS NOT NULL");
+
+        builder.ToTable(table =>
+        {
+            var allRefundStatuses = string.Join(
+                ", ",
+                Enum.GetNames<SellerOrderRefundStatus>()
+                    .Select(name => $"'{name}'"));
+
+            const string none = nameof(SellerOrderRefundStatus.None);
+            const string pending = nameof(SellerOrderRefundStatus.Pending);
+            const string succeeded = nameof(SellerOrderRefundStatus.Succeeded);
+            const string failed = nameof(SellerOrderRefundStatus.Failed);
+
+            table.HasCheckConstraint(
+                "CK_SellerOrders_RefundStatus",
+                $"[RefundStatus] IN ({allRefundStatuses})");
+
+            // The refund id exists from the request on; the completion time
+            // only once the refund succeeded.
+            table.HasCheckConstraint(
+                "CK_SellerOrders_RefundState",
+                $"([RefundStatus] = '{none}' AND [RefundId] IS NULL AND [RefundedAtUtc] IS NULL) " +
+                $"OR ([RefundStatus] IN ('{pending}', '{failed}') AND [RefundId] IS NOT NULL AND [RefundedAtUtc] IS NULL) " +
+                $"OR ([RefundStatus] = '{succeeded}' AND [RefundId] IS NOT NULL AND [RefundedAtUtc] IS NOT NULL)");
+
+            // Only a rejected seller order is refunded.
+            table.HasCheckConstraint(
+                "CK_SellerOrders_RefundRequiresRejected",
+                $"[RefundStatus] = '{none}' OR [Status] = '{nameof(SellerOrderStatus.Rejected)}'");
+        });
     }
 }

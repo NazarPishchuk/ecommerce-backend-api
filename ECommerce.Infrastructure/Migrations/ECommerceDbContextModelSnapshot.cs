@@ -17,7 +17,7 @@ namespace ECommerce.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.10")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -248,6 +248,19 @@ namespace ECommerce.Infrastructure.Migrations
                     b.Property<int>("OrderId")
                         .HasColumnType("int");
 
+                    b.Property<Guid?>("RefundId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RefundStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("None");
+
+                    b.Property<DateTimeOffset?>("RefundedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<int?>("SellerProfileId")
                         .HasColumnType("int");
 
@@ -265,9 +278,21 @@ namespace ECommerce.Infrastructure.Migrations
 
                     b.HasIndex("OrderId");
 
+                    b.HasIndex("RefundId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_SellerOrders_RefundId")
+                        .HasFilter("[RefundId] IS NOT NULL");
+
                     b.HasIndex("SellerProfileId");
 
-                    b.ToTable("SellerOrders");
+                    b.ToTable("SellerOrders", t =>
+                        {
+                            t.HasCheckConstraint("CK_SellerOrders_RefundRequiresRejected", "[RefundStatus] = 'None' OR [Status] = 'Rejected'");
+
+                            t.HasCheckConstraint("CK_SellerOrders_RefundState", "([RefundStatus] = 'None' AND [RefundId] IS NULL AND [RefundedAtUtc] IS NULL) OR ([RefundStatus] IN ('Pending', 'Failed') AND [RefundId] IS NOT NULL AND [RefundedAtUtc] IS NULL) OR ([RefundStatus] = 'Succeeded' AND [RefundId] IS NOT NULL AND [RefundedAtUtc] IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_SellerOrders_RefundStatus", "[RefundStatus] IN ('None', 'Pending', 'Succeeded', 'Failed')");
+                        });
                 });
 
             modelBuilder.Entity("ECommerce.Domain.Entities.SellerProfile", b =>
