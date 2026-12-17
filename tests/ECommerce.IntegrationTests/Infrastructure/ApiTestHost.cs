@@ -68,6 +68,9 @@ public sealed class ApiTestHost : IAsyncDisposable
     /// </summary>
     public SqlCommandGate Gate { get; }
 
+    /// <summary>Scopes of this host, for consumers and workers under test.</summary>
+    public IServiceScopeFactory ScopeFactory => _services.GetRequiredService<IServiceScopeFactory>();
+
     public string ConnectionString { get; private init; } = null!;
 
     public static async Task<ApiTestHost> CreateAsync(
