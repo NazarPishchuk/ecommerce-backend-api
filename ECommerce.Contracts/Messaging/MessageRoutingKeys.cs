@@ -13,4 +13,13 @@ public class MessageRoutingKeys
 
     public const string PaymentFailed =
         "payment.failed";
+
+    public const string RefundRequested =
+        "refund.requested";
+
+    public const string RefundSucceeded =
+        "refund.succeeded";
+
+    public const string RefundFailed =
+        "refund.failed";
 }
