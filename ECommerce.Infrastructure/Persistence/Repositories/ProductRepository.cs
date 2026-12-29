@@ -1,18 +1,26 @@
-﻿using ECommerce.Application.Interfaces;
+﻿using AutoMapper;
+using AutoMapper.QueryableExtensions;
+using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Products;
+using ECommerce.Application.Interfaces;
+using ECommerce.Application.Products;
 using ECommerce.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
 namespace ECommerce.Infrastructure.Persistence.Repositories;
 
-public class ProductRepository(ECommerceDbContext dbContext) : IProductRepository
+public class ProductRepository(
+    ECommerceDbContext dbContext,
+    IConfigurationProvider mapperConfiguration) : IProductRepository
 {
-    public async Task<IReadOnlyList<Product>> GetAllAsync(
+    public Task<PagedResult<GetProductListDto>> GetCatalogPageAsync(
+        ProductCatalogFilter filter,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
-        return await dbContext.Products
+        var query = dbContext.Products
             .AsNoTracking()
-            .Include(x => x.Category)
-            .Include(x => x.SellerProfile)
+            .TagWith(ProductQueryTags.Catalog)
             .Where(x =>
                 x.IsActive &&
                 !x.IsBlocked &&
@@ -20,8 +28,37 @@ public class ProductRepository(ECommerceDbContext dbContext) : IProductRepositor
                 dbContext.Users.Any(
                     user =>
                         user.Id == x.SellerProfile!.UserId &&
-                        !user.IsSellerBanned))
-            .ToListAsync(cancellationToken);
+                        !user.IsSellerBanned));
+
+        if (filter.Search is { } search)
+            query = query.Where(x => x.Name.Contains(search));
+
+        if (filter.CategoryId is { } categoryId)
+            query = query.Where(x => x.CategoryId == categoryId);
+
+        if (filter.MinPrice is { } minPrice)
+            query = query.Where(x => x.Price >= minPrice);
+
+        if (filter.MaxPrice is { } maxPrice)
+            query = query.Where(x => x.Price <= maxPrice);
+
+        if (filter.InStock is { } inStock)
+            query = inStock
+                ? query.Where(x => x.Quantity > 0)
+                : query.Where(x => x.Quantity == 0);
+
+        var ordered = filter.Sort switch
+        {
+            ProductSort.Newest => query.OrderByDescending(x => x.Id),
+            ProductSort.PriceAsc => query.OrderBy(x => x.Price).ThenBy(x => x.Id),
+            ProductSort.PriceDesc => query.OrderByDescending(x => x.Price).ThenBy(x => x.Id),
+            ProductSort.Name => query.OrderBy(x => x.Name).ThenBy(x => x.Id),
+            _ => throw new ArgumentOutOfRangeException(nameof(filter), filter.Sort, "Unknown product sort.")
+        };
+
+        return ordered
+            .ProjectTo<GetProductListDto>(mapperConfiguration)
+            .ToPagedResultAsync(page, cancellationToken);
     }
 
     public async Task<Product?> GetByIdAsync(

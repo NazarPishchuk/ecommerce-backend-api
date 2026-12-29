@@ -1,5 +1,6 @@
 ﻿using ECommerce.Api.Controllers;
 using ECommerce.Application.Authorization;
+using ECommerce.Application.Common;
 using ECommerce.Application.DTOs.Products;
 using ECommerce.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -12,10 +13,16 @@ namespace ECommerce.Api.Controllers;
 public class ProductsController(IProductService productService) : ApiControllerBase
 {
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<GetProductListDto>>> GetProductsAllAsync(
+    public async Task<ActionResult<PagedResult<GetProductListDto>>> GetProductsAllAsync(
+        [FromQuery] GetProductsQuery query,
         CancellationToken cancellationToken)
     {
-        var result = await productService.GetAllAsync(cancellationToken);
+        var result = await productService.GetCatalogAsync(query, cancellationToken);
+
+        if (result.IsFailure)
+        {
+            return MapError(result.Error!);
+        }
 
         return Ok(result.Value);
     }

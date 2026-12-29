@@ -1,11 +1,17 @@
-﻿using ECommerce.Application.DTOs.Products;
+﻿using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Products;
 using ECommerce.Application.Results;
 
 namespace ECommerce.Application.Interfaces;
 
 public interface IProductService
 {
-    Task<Result<IReadOnlyList<GetProductListDto>>> GetAllAsync(
+    /// <summary>
+    /// A page of the public catalog. Fails with a validation error if a
+    /// query parameter is invalid.
+    /// </summary>
+    Task<Result<PagedResult<GetProductListDto>>> GetCatalogAsync(
+        GetProductsQuery query,
         CancellationToken cancellationToken);
 
     Task<Result<GetProductDto>> GetByIdAsync(

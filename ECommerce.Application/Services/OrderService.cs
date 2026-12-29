@@ -1,4 +1,6 @@
 ﻿using AutoMapper;
+using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Common;
 using ECommerce.Application.DTOs.Orders.Admin;
 using ECommerce.Application.DTOs.Orders.Customer;
 using ECommerce.Application.DTOs.Orders.Seller;
@@ -195,17 +197,24 @@ public class OrderService(
             cancellationToken);
     }
 
-    public async Task<Result<IReadOnlyList<GetOrderListDto>>> GetMineAsync(
+    public async Task<Result<PagedResult<GetOrderListDto>>> GetMineAsync(
         string userId,
+        PageQuery query,
         CancellationToken cancellationToken)
     {
+        var page = PageRequest.Create(query.Page, query.PageSize);
+
+        if (page.IsFailure)
+        {
+            return Result<PagedResult<GetOrderListDto>>.Failure(page.Error!);
+        }
+
         var orders = await orderRepository.GetByUserIdAsync(
-            userId, 
+            userId,
+            page.Value!,
             cancellationToken);
 
-        var dto = mapper.Map<IReadOnlyList<GetOrderListDto>>(orders);
-
-        return Result<IReadOnlyList<GetOrderListDto>>.Success(dto);
+        return Result<PagedResult<GetOrderListDto>>.Success(orders);
     }
 
     public async Task<Result<GetOrderDto>> GetMineByIdAsync(
@@ -407,19 +416,25 @@ public class OrderService(
         return CancelOutcome.Cancelled;
     }
 
-    public async Task<Result<IReadOnlyList<GetSellerOrderListDto>>> GetMineSellerOrdersAsync(
+    public async Task<Result<PagedResult<GetSellerOrderListDto>>> GetMineSellerOrdersAsync(
         string userId,
+        PageQuery query,
         CancellationToken cancellationToken)
     {
+        var page = PageRequest.Create(query.Page, query.PageSize);
+
+        if (page.IsFailure)
+        {
+            return Result<PagedResult<GetSellerOrderListDto>>.Failure(page.Error!);
+        }
+
         var sellerOrders =
             await orderRepository.GetSellerOrdersByUserIdAsync(
                 userId,
+                page.Value!,
                 cancellationToken);
 
-        var dto = mapper.Map<IReadOnlyList<GetSellerOrderListDto>>(
-            sellerOrders);
-
-        return Result<IReadOnlyList<GetSellerOrderListDto>>.Success(dto);
+        return Result<PagedResult<GetSellerOrderListDto>>.Success(sellerOrders);
     }
 
     public async Task<Result<GetSellerOrderDetailsDto>> GetMineSellerOrderByIdAsync(
@@ -593,16 +608,22 @@ public class OrderService(
         return Result.Success();
     }
 
-    public async Task<Result<IReadOnlyList<GetAdminOrderListDto>>> GetAllForAdminAsync(
+    public async Task<Result<PagedResult<GetAdminOrderListDto>>> GetAllForAdminAsync(
+        PageQuery query,
         CancellationToken cancellationToken)
     {
+        var page = PageRequest.Create(query.Page, query.PageSize);
+
+        if (page.IsFailure)
+        {
+            return Result<PagedResult<GetAdminOrderListDto>>.Failure(page.Error!);
+        }
+
         var orders = await orderRepository.GetAllAsync(
+            page.Value!,
             cancellationToken);
 
-        var dto = mapper.Map<IReadOnlyList<GetAdminOrderListDto>>(
-            orders);
-
-        return Result<IReadOnlyList<GetAdminOrderListDto>>.Success(dto);
+        return Result<PagedResult<GetAdminOrderListDto>>.Success(orders);
     }
 
     public async Task<Result<GetAdminOrderDto>> GetByIdForAdminAsync(

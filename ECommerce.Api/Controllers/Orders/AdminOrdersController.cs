@@ -1,4 +1,6 @@
 ﻿using ECommerce.Application.Authorization;
+using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Common;
 using ECommerce.Application.DTOs.Orders.Admin;
 using ECommerce.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -13,10 +15,12 @@ public class AdminOrdersController(
     IOrderService orderService) : ApiControllerBase
 {
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<GetAdminOrderListDto>>> GetAllAsync(
+    public async Task<ActionResult<PagedResult<GetAdminOrderListDto>>> GetAllAsync(
+        [FromQuery] PageQuery query,
         CancellationToken cancellationToken)
     {
         var result = await orderService.GetAllForAdminAsync(
+            query,
             cancellationToken);
 
         if (result.IsFailure)

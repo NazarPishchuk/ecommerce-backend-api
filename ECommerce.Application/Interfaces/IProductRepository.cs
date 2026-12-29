@@ -1,10 +1,20 @@
-﻿using ECommerce.Domain.Entities;
+﻿using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Products;
+using ECommerce.Application.Products;
+using ECommerce.Domain.Entities;
 
 namespace ECommerce.Application.Interfaces;
 
 public interface IProductRepository
 {
-    Task<IReadOnlyList<Product>> GetAllAsync(
+    /// <summary>
+    /// A page of the public catalog: visible products only (active, not
+    /// blocked, owned by a seller who is not banned), filtered, sorted and
+    /// paged in the database.
+    /// </summary>
+    Task<PagedResult<GetProductListDto>> GetCatalogPageAsync(
+        ProductCatalogFilter filter,
+        PageRequest page,
         CancellationToken cancellationToken);
 
     Task<Product?> GetByIdAsync(

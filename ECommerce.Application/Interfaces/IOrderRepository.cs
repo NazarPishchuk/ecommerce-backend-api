@@ -1,4 +1,8 @@
-﻿using ECommerce.Application.Orders;
+﻿using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Orders.Admin;
+using ECommerce.Application.DTOs.Orders.Customer;
+using ECommerce.Application.DTOs.Orders.Seller;
+using ECommerce.Application.Orders;
 using ECommerce.Domain.Entities;
 
 namespace ECommerce.Application.Interfaces;
@@ -7,8 +11,10 @@ public interface IOrderRepository
 {
     void Add(Order order);
 
-    Task<IReadOnlyList<Order>> GetByUserIdAsync(
+    /// <summary>A page of the user's orders, newest first.</summary>
+    Task<PagedResult<GetOrderListDto>> GetByUserIdAsync(
         string userId,
+        PageRequest page,
         CancellationToken cancellationToken);
 
     Task<Order?> GetByIdAndUserIdAsync(
@@ -92,11 +98,13 @@ public interface IOrderRepository
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Seller orders of the seller whose parent order has been paid (paid,
-    /// partially refunded or refunded). Unpaid orders are not visible.
+    /// A page of the seller's seller orders whose parent order has been paid
+    /// (paid, partially refunded or refunded), newest order first. Unpaid
+    /// orders are not visible.
     /// </summary>
-    Task<IReadOnlyList<SellerOrder>> GetSellerOrdersByUserIdAsync(
+    Task<PagedResult<GetSellerOrderListDto>> GetSellerOrdersByUserIdAsync(
         string userId,
+        PageRequest page,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -142,7 +150,9 @@ public interface IOrderRepository
         int orderId,
         CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<Order>> GetAllAsync(
+    /// <summary>A page of all orders, newest first.</summary>
+    Task<PagedResult<GetAdminOrderListDto>> GetAllAsync(
+        PageRequest page,
         CancellationToken cancellationToken);
 
     Task<Order?> GetByIdAsync(

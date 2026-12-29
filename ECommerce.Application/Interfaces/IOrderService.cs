@@ -1,4 +1,6 @@
-﻿using ECommerce.Application.DTOs.Orders.Admin;
+﻿using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Common;
+using ECommerce.Application.DTOs.Orders.Admin;
 using ECommerce.Application.DTOs.Orders.Customer;
 using ECommerce.Application.DTOs.Orders.Seller;
 using ECommerce.Application.Orders;
@@ -12,8 +14,9 @@ public interface IOrderService
         string userId,
         CancellationToken cancellationToken);
 
-    Task<Result<IReadOnlyList<GetSellerOrderListDto>>> GetMineSellerOrdersAsync(
+    Task<Result<PagedResult<GetSellerOrderListDto>>> GetMineSellerOrdersAsync(
         string userId,
+        PageQuery query,
         CancellationToken cancellationToken);
 
     Task<Result<GetSellerOrderDetailsDto>> GetMineSellerOrderByIdAsync(
@@ -21,8 +24,9 @@ public interface IOrderService
         string userId,
         CancellationToken cancellationToken);
 
-    Task<Result<IReadOnlyList<GetOrderListDto>>> GetMineAsync(
+    Task<Result<PagedResult<GetOrderListDto>>> GetMineAsync(
         string userId,
+        PageQuery query,
         CancellationToken cancellationToken);
 
     Task<Result<GetOrderDto>> GetMineByIdAsync(
@@ -66,7 +70,8 @@ public interface IOrderService
         string userId,
         CancellationToken cancellationToken);
 
-    Task<Result<IReadOnlyList<GetAdminOrderListDto>>> GetAllForAdminAsync(
+    Task<Result<PagedResult<GetAdminOrderListDto>>> GetAllForAdminAsync(
+        PageQuery query,
         CancellationToken cancellationToken);
 
     Task<Result<GetAdminOrderDto>> GetByIdForAdminAsync(

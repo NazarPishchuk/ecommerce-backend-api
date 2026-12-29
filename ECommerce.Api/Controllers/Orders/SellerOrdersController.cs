@@ -1,5 +1,7 @@
 ﻿using ECommerce.Api.Controllers;
 using ECommerce.Application.Authorization;
+using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Common;
 using ECommerce.Application.DTOs.Orders.Seller;
 using ECommerce.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -12,11 +14,13 @@ public class SellerOrdersController(
     IOrderService orderService) : ApiControllerBase
 {
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<GetSellerOrderListDto>>> GetMineAsync(
+    public async Task<ActionResult<PagedResult<GetSellerOrderListDto>>> GetMineAsync(
+        [FromQuery] PageQuery query,
         CancellationToken cancellationToken)
     {
         var result = await orderService.GetMineSellerOrdersAsync(
             CurrentUserId,
+            query,
             cancellationToken);
 
         if (result.IsFailure)

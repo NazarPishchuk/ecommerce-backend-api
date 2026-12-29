@@ -1,4 +1,10 @@
 ﻿using System.Linq.Expressions;
+using AutoMapper;
+using AutoMapper.QueryableExtensions;
+using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Orders.Admin;
+using ECommerce.Application.DTOs.Orders.Customer;
+using ECommerce.Application.DTOs.Orders.Seller;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Orders;
 using ECommerce.Domain.Entities;
@@ -8,7 +14,8 @@ using Microsoft.EntityFrameworkCore;
 namespace ECommerce.Infrastructure.Persistence.Repositories;
 
 public class OrderRepository(
-    ECommerceDbContext dbContext) : IOrderRepository
+    ECommerceDbContext dbContext,
+    IConfigurationProvider mapperConfiguration) : IOrderRepository
 {
     public void Add(Order order)
     {
@@ -126,15 +133,18 @@ public class OrderRepository(
         return affectedRows == 1;
     }
 
-    public async Task<IReadOnlyList<Order>> GetByUserIdAsync(
+    public Task<PagedResult<GetOrderListDto>> GetByUserIdAsync(
         string userId,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
-        return await dbContext.Orders
+        return dbContext.Orders
             .AsNoTracking()
             .Where(x => x.UserId == userId)
             .OrderByDescending(x => x.CreatedAt)
-            .ToListAsync(cancellationToken);
+            .ThenByDescending(x => x.Id)
+            .ProjectTo<GetOrderListDto>(mapperConfiguration)
+            .ToPagedResultAsync(page, cancellationToken);
     }
 
     /// <summary>
@@ -253,20 +263,21 @@ public class OrderRepository(
                  x.Order.Status == OrderStatus.Processing));
     }
 
-    public async Task<IReadOnlyList<SellerOrder>> GetSellerOrdersByUserIdAsync(
+    public Task<PagedResult<GetSellerOrderListDto>> GetSellerOrdersByUserIdAsync(
         string userId,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
-        return await dbContext.SellerOrders
+        return dbContext.SellerOrders
             .AsNoTracking()
-            .Include(x => x.Order)
-            .Include(x => x.OrderItems)
             .Where(x =>
                 x.SellerProfile != null &&
                 x.SellerProfile.UserId == userId)
             .Where(IsVisibleToSeller)
             .OrderByDescending(x => x.Order.CreatedAt)
-            .ToListAsync(cancellationToken);
+            .ThenByDescending(x => x.Id)
+            .ProjectTo<GetSellerOrderListDto>(mapperConfiguration)
+            .ToPagedResultAsync(page, cancellationToken);
     }
 
     public async Task<SellerOrder?> GetSellerOrderByIdAndUserIdAsync(
@@ -361,13 +372,16 @@ public class OrderRepository(
         return affectedRows == 1;
     }
 
-    public async Task<IReadOnlyList<Order>> GetAllAsync(
+    public Task<PagedResult<GetAdminOrderListDto>> GetAllAsync(
+        PageRequest page,
         CancellationToken cancellationToken)
     {
-        return await dbContext.Orders
+        return dbContext.Orders
             .AsNoTracking()
             .OrderByDescending(x => x.CreatedAt)
-            .ToListAsync(cancellationToken);
+            .ThenByDescending(x => x.Id)
+            .ProjectTo<GetAdminOrderListDto>(mapperConfiguration)
+            .ToPagedResultAsync(page, cancellationToken);
     }
 
     public async Task<Order?> GetByIdAsync(
