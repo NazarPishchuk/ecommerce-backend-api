@@ -62,6 +62,43 @@ public sealed class ErrorResponseTests : IDisposable
         Assert.Same(exception, error.Exception);
     }
 
+    [Theory]
+    [InlineData(ErrorType.Validation, HttpStatusCode.BadRequest)]
+    [InlineData(ErrorType.Unauthorized, HttpStatusCode.Unauthorized)]
+    [InlineData(ErrorType.Forbidden, HttpStatusCode.Forbidden)]
+    [InlineData(ErrorType.NotFound, HttpStatusCode.NotFound)]
+    [InlineData(ErrorType.Conflict, HttpStatusCode.Conflict)]
+    [InlineData(ErrorType.Unavailable, HttpStatusCode.ServiceUnavailable)]
+    public async Task BusinessError_KeepsStatusCodeAndMessage(ErrorType type, HttpStatusCode status)
+    {
+        FailWith(new Error("Test.Code", type, "Safe message."));
+
+        var response = await _client.GetAsync("/api/categories/1");
+
+        var (problem, _) = await ReadProblemAsync(response, status);
+        Assert.Equal("Test.Code", problem.GetProperty("code").GetString());
+        Assert.Equal("Safe message.", problem.GetProperty("detail").GetString());
+        Assert.Empty(_logs.Errors);
+    }
+
+    [Fact]
+    public async Task BusinessFailure_HidesMessage_AndLogsOnlyTheCode()
+    {
+        const string message = "Email 'person@example.com' is already taken.";
+        FailWith(new Error("Test.Failure", ErrorType.Failure, message));
+
+        var response = await _client.GetAsync("/api/categories/1");
+
+        var (problem, body) = await ReadProblemAsync(response, HttpStatusCode.InternalServerError);
+        Assert.Equal("Test.Failure", problem.GetProperty("code").GetString());
+        Assert.Equal(GenericDetail, problem.GetProperty("detail").GetString());
+        Assert.DoesNotContain("person@example.com", body);
+
+        var error = Assert.Single(_logs.Errors);
+        Assert.Contains("Test.Failure", error.Message);
+        Assert.DoesNotContain(_logs.Entries, entry => entry.Message.Contains("person@example.com"));
+    }
+
     [Fact]
     public async Task UnknownRoute_Returns404Problem()
     {
@@ -101,6 +138,9 @@ public sealed class ErrorResponseTests : IDisposable
         await _logs.RequestAborted.WaitAsync(Timeout);
         Assert.Empty(_logs.Errors);
     }
+
+    private void FailWith(Error error) =>
+        _categories.GetById = _ => Task.FromResult(Result<GetCategoryDto>.Failure(error));
 
     /// <summary>Asserts what every error response has in common.</summary>
     private static async Task<(JsonElement Problem, string Body)> ReadProblemAsync(

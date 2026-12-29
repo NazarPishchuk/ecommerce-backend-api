@@ -45,7 +45,7 @@ public sealed class ProductCatalogHttpTests(SqlServerFixture sqlServer)
 
     /// <summary>
     /// Query string and the expected error code; null for values that do
-    /// not bind, which MVC rejects with a validation problem.
+    /// not bind, which MVC rejects with a validation problem for the field.
     /// </summary>
     public static TheoryData<string, string?> InvalidQueries() => new()
     {
@@ -73,10 +73,18 @@ public sealed class ProductCatalogHttpTests(SqlServerFixture sqlServer)
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
 
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
 
+        Assert.False(string.IsNullOrEmpty(json.RootElement.GetProperty("traceId").GetString()));
+
         if (code is null)
-            Assert.True(json.RootElement.TryGetProperty("errors", out _));
+        {
+            var field = Assert.Single(json.RootElement.GetProperty("errors").EnumerateObject().ToList());
+            Assert.Equal(query.Split('=')[0], field.Name, ignoreCase: true);
+            Assert.NotEmpty(field.Value.EnumerateArray().ToList());
+        }
         else
             Assert.Equal(code, json.RootElement.GetProperty("code").GetString());
     }
