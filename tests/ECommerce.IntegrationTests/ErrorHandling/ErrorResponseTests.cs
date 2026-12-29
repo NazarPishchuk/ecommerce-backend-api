@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using ECommerce.Application.DTOs.Categories;
 using ECommerce.Application.Interfaces;
@@ -114,6 +115,21 @@ public sealed class ErrorResponseTests : IDisposable
 
         await ReadProblemAsync(response, HttpStatusCode.Unauthorized);
         Assert.Equal("Bearer", Assert.Single(response.Headers.WwwAuthenticate).Scheme);
+    }
+
+    [Fact]
+    public async Task MalformedJson_KeepsFieldErrors_WithoutInternalTypeNames()
+    {
+        using var content = new StringContent(
+            """{ "email": 5, "password": "x" }""", Encoding.UTF8, "application/json");
+
+        var response = await _client.PostAsync("/api/auth/login", content);
+
+        var (problem, body) = await ReadProblemAsync(response, HttpStatusCode.BadRequest);
+        var messages = problem.GetProperty("errors").GetProperty("$.email");
+        Assert.NotEmpty(messages.EnumerateArray().ToList());
+        Assert.DoesNotContain("System.", body);
+        Assert.DoesNotContain("ECommerce.", body);
     }
 
     [Fact]

@@ -81,6 +81,10 @@ builder.Services.AddControllers()
         {
             options.JsonSerializerOptions.Converters
                 .Add(new JsonStringEnumConverter());
+
+            // Parser messages name internal .NET types; clients get the
+            // field and a generic message instead.
+            options.AllowInputFormatterExceptionMessages = false;
         });
 
 builder.Services.AddProblemDetails();
