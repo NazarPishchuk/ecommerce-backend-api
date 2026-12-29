@@ -1,4 +1,5 @@
-﻿using ECommerce.Application.Authentication;
+﻿using ECommerce.Api.ErrorHandling;
+using ECommerce.Application.Authentication;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Mapping;
 using ECommerce.Application.Orders;
@@ -81,6 +82,10 @@ builder.Services.AddControllers()
             options.JsonSerializerOptions.Converters
                 .Add(new JsonStringEnumConverter());
         });
+
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 
 
@@ -419,7 +424,13 @@ if (app.Environment.IsDevelopment())
     await adminSeeder.SeedAsync();
 }
 
+// Request logging stays outside the exception handler: it records the final
+// status code and does not log the exception a second time.
 app.UseSerilogRequestLogging();
+
+app.UseExceptionHandler();
+
+app.UseStatusCodePages();
 
 app.UseHttpsRedirection();
 
