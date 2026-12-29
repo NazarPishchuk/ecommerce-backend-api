@@ -1,6 +1,8 @@
 ﻿using AutoMapper;
+using ECommerce.Application.Common;
 using ECommerce.Application.DTOs.Products;
 using ECommerce.Application.Interfaces;
+using ECommerce.Application.Products;
 using ECommerce.Application.Results;
 using ECommerce.Domain.Entities;
 
@@ -139,14 +141,100 @@ public class ProductService(IUnitOfWork unitOfWork,
     }
     
 
-    public async Task<Result<IReadOnlyList<GetProductListDto>>> GetAllAsync(
+    public async Task<Result<PagedResult<GetProductListDto>>> GetCatalogAsync(
+        GetProductsQuery query,
         CancellationToken cancellationToken)
     {
-        var products = await productRepository.GetAllAsync(cancellationToken);
+        var page = PageRequest.Create(query.Page, query.PageSize);
 
-        var productsDto = mapper.Map<IReadOnlyList<GetProductListDto>>(products);
+        if (page.IsFailure)
+        {
+            return Result<PagedResult<GetProductListDto>>.Failure(page.Error!);
+        }
 
-        return Result<IReadOnlyList<GetProductListDto>>.Success(productsDto);
+        var filter = CreateCatalogFilter(query);
+
+        if (filter.IsFailure)
+        {
+            return Result<PagedResult<GetProductListDto>>.Failure(filter.Error!);
+        }
+
+        var products = await productRepository.GetCatalogPageAsync(
+            filter.Value!,
+            page.Value!,
+            cancellationToken);
+
+        return Result<PagedResult<GetProductListDto>>.Success(products);
+    }
+
+    private static readonly Dictionary<string, ProductSort> CatalogSorts =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["newest"] = ProductSort.Newest,
+            ["priceAsc"] = ProductSort.PriceAsc,
+            ["priceDesc"] = ProductSort.PriceDesc,
+            ["name"] = ProductSort.Name
+        };
+
+    private static Result<ProductCatalogFilter> CreateCatalogFilter(
+        GetProductsQuery query)
+    {
+        static Result<ProductCatalogFilter> Invalid(string code, string message) =>
+            Result<ProductCatalogFilter>.Failure(
+                new Error(code, ErrorType.Validation, message));
+
+        var search = string.IsNullOrWhiteSpace(query.Search)
+            ? null
+            : query.Search.Trim();
+
+        if (search?.Length > ProductCatalogFilter.MaxSearchLength)
+        {
+            return Invalid(
+                "Products.InvalidSearch",
+                $"Search must be at most {ProductCatalogFilter.MaxSearchLength} characters.");
+        }
+
+        if (query.CategoryId < 1)
+        {
+            return Invalid(
+                "Products.InvalidCategoryId",
+                "Category id must be 1 or greater.");
+        }
+
+        if (query.MinPrice is < 0 or > ProductCatalogFilter.MaxStoredPrice ||
+            query.MaxPrice is < 0 or > ProductCatalogFilter.MaxStoredPrice)
+        {
+            return Invalid(
+                "Products.InvalidPrice",
+                $"Prices must be between 0 and {ProductCatalogFilter.MaxStoredPrice}.");
+        }
+
+        if (query.MinPrice > query.MaxPrice)
+        {
+            return Invalid(
+                "Products.InvalidPriceRange",
+                "Minimum price must not be greater than maximum price.");
+        }
+
+        var sort = ProductSort.Newest;
+
+        if (query.Sort is not null &&
+            !CatalogSorts.TryGetValue(query.Sort, out sort))
+        {
+            return Invalid(
+                "Products.InvalidSort",
+                $"Sort must be one of: {string.Join(", ", CatalogSorts.Keys)}.");
+        }
+
+        // Prices are stored with two decimals: rounding the bounds inwards
+        // keeps the result exact (price >= 10.001 is price >= 10.01).
+        return Result<ProductCatalogFilter>.Success(new ProductCatalogFilter(
+            search,
+            query.CategoryId,
+            query.MinPrice is { } min ? Math.Ceiling(min * 100) / 100 : null,
+            query.MaxPrice is { } max ? Math.Floor(max * 100) / 100 : null,
+            query.InStock,
+            sort));
     }
 
     public async Task<Result<GetProductDto>> GetByIdAsync(

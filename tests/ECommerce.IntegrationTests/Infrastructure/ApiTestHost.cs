@@ -93,8 +93,12 @@ public sealed class ApiTestHost : IAsyncDisposable
         services.AddScoped<ICartRepository, CartRepository>();
         services.AddSingleton(stockFaults);
         services.AddScoped<IProductRepository>(sp => new FaultyProductRepository(
-            new ProductRepository(sp.GetRequiredService<ECommerceDbContext>()),
+            new ProductRepository(
+                sp.GetRequiredService<ECommerceDbContext>(),
+                sp.GetRequiredService<AutoMapper.IConfigurationProvider>()),
             stockFaults));
+        services.AddScoped<ICategoryRepository, CategoryRepository>();
+        services.AddScoped<IProductService, ProductService>();
         services.AddScoped<ISellerProfileRepository, SellerProfileRepository>();
         services.AddScoped<IOrderRepository, OrderRepository>();
         services.AddScoped<IOutboxWriter, OutboxWriter>();
@@ -290,6 +294,69 @@ public sealed class ApiTestHost : IAsyncDisposable
                 seller.Id,
                 product.Id,
                 price * cartQuantity);
+        });
+    }
+
+    /// <summary>
+    /// Creates a seller with <paramref name="products"/>, saved one by one
+    /// (ascending ids), in a new category or in <paramref name="categoryId"/>.
+    /// </summary>
+    public async Task<CatalogSeed> SeedCatalogAsync(
+        IReadOnlyList<CatalogProduct> products,
+        int? categoryId = null)
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+
+        return await QueryAsync(async db =>
+        {
+            var seller = NewUser($"seller-{suffix}");
+            db.Users.Add(seller);
+
+            var category = categoryId is { } id
+                ? await db.Categories.SingleAsync(category => category.Id == id)
+                : db.Categories.Add(new Category
+                {
+                    Name = $"Category {suffix}",
+                    NormalizedName = $"CATEGORY {suffix}".ToUpperInvariant()
+                }).Entity;
+
+            var sellerProfile = new SellerProfile
+            {
+                UserId = seller.Id,
+                StoreName = $"Store {suffix[..8]}",
+                Description = "Test store",
+                CreatedAt = DateTime.UtcNow
+            };
+            db.Add(sellerProfile);
+            await db.SaveChangesAsync();
+
+            var productIds = new List<int>();
+
+            foreach (var item in products)
+            {
+                var product = new Product
+                {
+                    Name = item.Name,
+                    Description = "Test product",
+                    Price = item.Price,
+                    Quantity = item.Quantity,
+                    CategoryId = category.Id,
+                    SellerProfileId = sellerProfile.Id,
+                    IsActive = item.IsActive,
+                    IsBlocked = item.IsBlocked
+                };
+
+                db.Add(product);
+                await db.SaveChangesAsync();
+                productIds.Add(product.Id);
+            }
+
+            return new CatalogSeed(
+                category.Id,
+                category.Name,
+                seller.Id,
+                sellerProfile.StoreName,
+                productIds);
         });
     }
 
@@ -601,6 +668,20 @@ public sealed record PaidOrder(
     Guid PaymentId,
     decimal Total,
     IReadOnlyList<PaidSellerOrder> SellerOrders);
+
+public sealed record CatalogProduct(
+    string Name,
+    decimal Price,
+    int Quantity = 10,
+    bool IsActive = true,
+    bool IsBlocked = false);
+
+public sealed record CatalogSeed(
+    int CategoryId,
+    string CategoryName,
+    string SellerId,
+    string StoreName,
+    IReadOnlyList<int> ProductIds);
 
 public sealed record ShopFixture(
     string CustomerId,

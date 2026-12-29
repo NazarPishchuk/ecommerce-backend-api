@@ -1,4 +1,6 @@
-﻿using ECommerce.Application.DTOs.Orders.Customer;
+﻿using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Common;
+using ECommerce.Application.DTOs.Orders.Customer;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Authorization;
 using Microsoft.AspNetCore.Authorization;
@@ -37,12 +39,19 @@ public class OrdersController(
 
     [HttpGet]
     [Authorize(Roles = AppRoles.Customer)]
-    public async Task<ActionResult<IReadOnlyList<GetOrderListDto>>> GetMineAsync(
+    public async Task<ActionResult<PagedResult<GetOrderListDto>>> GetMineAsync(
+    [FromQuery] PageQuery query,
     CancellationToken cancellationToken)
     {
         var result = await orderService.GetMineAsync(
             CurrentUserId,
+            query,
             cancellationToken);
+
+        if (result.IsFailure)
+        {
+            return MapError(result.Error!);
+        }
 
         return Ok(result.Value);
     }

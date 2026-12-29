@@ -1,3 +1,5 @@
+using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Common;
 using ECommerce.Application.DTOs.Orders.Seller;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Results;
@@ -18,7 +20,10 @@ public sealed class SellerOrderVisibilityTests(SqlServerFixture sqlServer)
 {
     private Task<IReadOnlyList<GetSellerOrderListDto>> ListAsync(string sellerId) =>
         Host.RunAsync<IOrderService, IReadOnlyList<GetSellerOrderListDto>>(async service =>
-            (await service.GetMineSellerOrdersAsync(sellerId, CancellationToken.None)).Value!);
+            (await service.GetMineSellerOrdersAsync(
+                sellerId,
+                new PageQuery { PageSize = PageRequest.MaxPageSize },
+                CancellationToken.None)).Value!.Items);
 
     private Task<Result<GetSellerOrderDetailsDto>> DetailsAsync(int id, string sellerId) =>
         Host.RunAsync<IOrderService, Result<GetSellerOrderDetailsDto>>(service =>

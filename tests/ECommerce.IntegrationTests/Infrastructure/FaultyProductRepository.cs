@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using ECommerce.Application.Common;
+using ECommerce.Application.DTOs.Products;
 using ECommerce.Application.Interfaces;
+using ECommerce.Application.Products;
 using ECommerce.Domain.Entities;
 
 namespace ECommerce.IntegrationTests.Infrastructure;
@@ -60,8 +63,11 @@ public sealed class FaultyProductRepository(
         faults.Increased(productId);
     }
 
-    public Task<IReadOnlyList<Product>> GetAllAsync(CancellationToken cancellationToken) =>
-        inner.GetAllAsync(cancellationToken);
+    public Task<PagedResult<GetProductListDto>> GetCatalogPageAsync(
+        ProductCatalogFilter filter,
+        PageRequest page,
+        CancellationToken cancellationToken) =>
+        inner.GetCatalogPageAsync(filter, page, cancellationToken);
 
     public Task<Product?> GetByIdAsync(int id, CancellationToken cancellationToken) =>
         inner.GetByIdAsync(id, cancellationToken);
