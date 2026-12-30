@@ -11,4 +11,10 @@ public static class OrderQueryTags
     /// changes one of its seller orders or applies a refund outcome.
     /// </summary>
     public const string Lock = "Order.Lock";
+
+    /// <summary>
+    /// Units of a product in settled seller orders, read by a stock
+    /// adjustment before it locks the product.
+    /// </summary>
+    public const string SettledUnits = "Order.SettledUnits";
 }

@@ -75,6 +75,7 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 
 - Public product listing and detail endpoints show only products that are active, not blocked, and owned by a seller who is not banned.
 - Sellers create, update, activate and deactivate their own products; admins block and unblock any product. A blocked product cannot be re-activated by its seller.
+- Editing a product never changes its stock. Sellers change stock by a relative adjustment (`{ "adjustment": -3 }`), so concurrent sales are not overwritten. An adjustment that would make stock negative, or leave no room for units that pending orders can still return, gets `409 Product.InvalidStockAdjustment`.
 - Stock status is derived (`OutOfStock` at 0, `LowStock` at 5 or fewer, otherwise `InStock`).
 - Categories are admin-managed, unique by normalized name, and cannot be deleted while they contain products.
 
@@ -500,6 +501,7 @@ Request and response bodies use camelCase JSON; enums are serialized as strings.
 | **Products** | `GET /api/products`, `GET /api/products/{id}` | public |
 | | `GET /api/products/mine`, `GET /api/products/{id}/mine` | Seller |
 | | `POST /api/products`, `PUT /api/products/{id}` | Seller |
+| | `PATCH /api/products/{id}/stock` | Seller |
 | | `PATCH /api/products/{id}/activate`, `PATCH /api/products/{id}/deactivate` | Seller |
 | | `PATCH /api/products/{id}/block`, `PATCH /api/products/{id}/unblock` | Admin |
 | **Seller profiles** | `GET /api/sellerprofiles`, `GET /api/sellerprofiles/{id}` | public |

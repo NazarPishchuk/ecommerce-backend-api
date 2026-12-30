@@ -36,7 +36,6 @@ public sealed class ProductImageTests(SqlServerFixture sqlServer)
                 Name = "Renamed",
                 Description = "Updated",
                 Price = 20m,
-                Quantity = 7,
                 CategoryId = categoryId
             },
             CancellationToken.None));

@@ -1,7 +1,14 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace ECommerce.Application.DTOs.Products;
 
+/// <summary>
+/// Editable product details. Stock is changed only by
+/// <see cref="AdjustProductStockDto"/>. Unknown fields are rejected, so a
+/// request that still sends a quantity fails instead of being ignored.
+/// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public class UpdateProductDto
 {
     [Required]
@@ -14,9 +21,6 @@ public class UpdateProductDto
 
     [Range(0.01, double.MaxValue)]
     public decimal Price { get; set; }
-
-    [Range(0, int.MaxValue)]
-    public int Quantity { get; set; }
 
     [Range(1, int.MaxValue)]
     public int CategoryId { get; set; }
