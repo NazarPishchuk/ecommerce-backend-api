@@ -71,6 +71,17 @@ public interface IProductRepository
         int adjustment,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Sets the image of the seller's product if it still is
+    /// <paramref name="previousImageUrl"/>; returns false otherwise.
+    /// </summary>
+    Task<bool> TryReplaceImageUrlAsync(
+        int id,
+        int sellerProfileId,
+        string? previousImageUrl,
+        string? newImageUrl,
+        CancellationToken cancellationToken);
+
     void Add(Product product);
 }
 

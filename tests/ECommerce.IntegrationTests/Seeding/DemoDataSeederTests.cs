@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using ECommerce.Api.Controllers;
 using ECommerce.Application.DTOs.Authentication;
+using ECommerce.Application.DTOs.Products;
 using ECommerce.Domain.Entities;
 using ECommerce.Infrastructure.Identity;
 using ECommerce.Infrastructure.Persistence;
@@ -14,6 +15,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using SkiaSharp;
 
 namespace ECommerce.IntegrationTests.Seeding;
 
@@ -129,6 +131,49 @@ public sealed class DemoDataSeederTests(SqlServerFixture sqlServer) : IDisposabl
         await LoginAsync(restarted, DemoAccounts.TechSeller.Email);
         Assert.Equivalent(changedProducts, await ProductsAsync(restarted), strict: true);
         Assert.Equivalent(changedCategories, await CategoriesAsync(restarted), strict: true);
+    }
+
+    [Fact]
+    public async Task ReplacedDemoImage_CreatesNoDuplicateOnRestart()
+    {
+        var database = sqlServer.CreateConnectionString("DemoData");
+        var api = Start(database, Enabled(Password));
+
+        var product = await QueryAsync(api, db => db.Products
+            .AsNoTracking()
+            .FirstAsync(product => product.SellerProfile!.UserId == DemoAccounts.TechSeller.UserId));
+
+        var request = new HttpRequestMessage(HttpMethod.Put, $"/api/products/{product.Id}/image")
+        {
+            Content = new MultipartFormDataContent
+            {
+                {
+                    new ByteArrayContent(TestImages.Create(SKEncodedImageFormat.Png, 20, 10)),
+                    "file",
+                    "photo.png"
+                }
+            }
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            await LoginAsync(api, DemoAccounts.TechSeller.Email));
+        var client = api.CreateClient();
+        var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var imageUrl = (await response.Content.ReadFromJsonAsync<ProductImageDto>())!.ImageUrl;
+
+        // The demo image itself is not deleted, and its caching is unchanged.
+        var demoImage = await client.GetAsync(product.ImageUrl);
+        Assert.Equal(HttpStatusCode.OK, demoImage.StatusCode);
+        Assert.Null(demoImage.Headers.CacheControl);
+
+        var before = await ProductsAsync(api);
+        Assert.Equal(36, before.Count);
+        Assert.Equal(imageUrl, before.Single(item => item.Id == product.Id).ImageUrl);
+
+        var restarted = Start(database, Enabled(Password));
+
+        Assert.Equivalent(before, await ProductsAsync(restarted), strict: true);
     }
 
     [Fact]

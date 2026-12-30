@@ -8,4 +8,5 @@ public static class RateLimitPolicies
     public const string ResendConfirmation = "auth-resend-confirmation";
     public const string Checkout = "orders-checkout";
     public const string Payment = "orders-payment";
+    public const string ImageUpload = "products-image-upload";
 }

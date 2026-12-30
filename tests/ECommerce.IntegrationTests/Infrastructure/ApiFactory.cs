@@ -16,7 +16,7 @@ namespace ECommerce.IntegrationTests.Infrastructure;
 /// RabbitMQ or change orders in the background are not started; every
 /// other hosted service runs.
 /// </summary>
-public sealed class ApiFactory(string connectionString)
+public sealed class ApiFactory(string connectionString, string? uploadsPath = null)
     : WebApplicationFactory<ProductsController>
 {
     private static readonly Type[] DisabledWorkers =
@@ -32,6 +32,10 @@ public sealed class ApiFactory(string connectionString)
 
         builder.UseSetting("ConnectionStrings:ECommerceDbConnectionString", connectionString);
         builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
+        // Outside the source tree, where the default folder would be created.
+        builder.UseSetting(
+            "ImageStorage:RootPath",
+            uploadsPath ?? Path.Combine(Path.GetTempPath(), "ecommerce-api-tests-uploads"));
         builder.UseSetting("Seq:ServerUrl", "http://seq.test");
         builder.UseSetting("Jwt:Issuer", "integration-tests");
         builder.UseSetting("Jwt:Audience", "integration-tests");

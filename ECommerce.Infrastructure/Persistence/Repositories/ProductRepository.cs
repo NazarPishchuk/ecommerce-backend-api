@@ -263,6 +263,27 @@ public class ProductRepository(
         return availableUnits + (orderedUnits - settledUnits) <= int.MaxValue;
     }
 
+    public async Task<bool> TryReplaceImageUrlAsync(
+        int id,
+        int sellerProfileId,
+        string? previousImageUrl,
+        string? newImageUrl,
+        CancellationToken cancellationToken)
+    {
+        var affectedRows = await dbContext.Products
+            .Where(product =>
+                product.Id == id &&
+                product.SellerProfileId == sellerProfileId &&
+                product.ImageUrl == previousImageUrl)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    product => product.ImageUrl,
+                    newImageUrl),
+                cancellationToken);
+
+        return affectedRows == 1;
+    }
+
     public void Add(Product product)
     {
         dbContext.Products.Add(product);

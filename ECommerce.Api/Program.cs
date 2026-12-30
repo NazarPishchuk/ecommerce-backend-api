@@ -10,6 +10,7 @@ using ECommerce.Application.Services;
 using ECommerce.Infrastructure.Authentication;
 using ECommerce.Infrastructure.HealthChecks;
 using ECommerce.Infrastructure.Identity;
+using ECommerce.Infrastructure.Images;
 using ECommerce.Infrastructure.Messaging;
 using ECommerce.Infrastructure.Messaging.Payments;
 using ECommerce.Infrastructure.Messaging.Refunds;
@@ -27,6 +28,7 @@ using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Serilog;
@@ -83,6 +85,10 @@ builder.Services.AddHostedService<OutboxProcessor>();
 // Add services to the container.
 
 builder.Services.AddControllers()
+        .ConfigureApiBehaviorOptions(options =>
+            // Image uploads reject another content type with an error code;
+            // the inferred constraint would answer 415 without one.
+            options.SuppressConsumesConstraintForFormFileParameters = true)
         .AddJsonOptions(options =>
         {
             options.JsonSerializerOptions.Converters
@@ -198,6 +204,27 @@ builder.Services.AddScoped<ICategoryService, CategoryService>();
 builder.Services.AddScoped<IProductRepository, ProductRepository>();
 
 builder.Services.AddScoped<IProductService, ProductService>();
+
+builder.Services.AddScoped<IProductImageService, ProductImageService>();
+
+builder.Services.AddSingleton<IImageProcessor, SkiaImageProcessor>();
+
+var imageStorageOptions = builder.Configuration
+    .GetSection(ProductImageStorageOptions.SectionName)
+    .Get<ProductImageStorageOptions>()
+    ?? new ProductImageStorageOptions();
+
+if (string.IsNullOrWhiteSpace(imageStorageOptions.RootPath))
+    throw new InvalidOperationException("Image storage root path is not configured.");
+
+var uploadsPath = Path.GetFullPath(
+    imageStorageOptions.RootPath,
+    builder.Environment.ContentRootPath);
+
+builder.Services.AddSingleton<IProductImageStorage>(sp =>
+    new LocalProductImageStorage(
+        uploadsPath,
+        sp.GetRequiredService<ILogger<LocalProductImageStorage>>()));
 
 builder.Services.AddScoped<ISellerProfileRepository, SellerProfileRepository>();
 
@@ -500,6 +527,19 @@ app.UseCors(CorsExtensions.FrontendPolicy);
 // Product images are public: files found in wwwroot are served here, before
 // authentication and without using rate limiting permits.
 app.UseStaticFiles();
+
+// Missing in a fresh clone and in an empty volume; the file provider requires it.
+Directory.CreateDirectory(uploadsPath);
+
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new PhysicalFileProvider(uploadsPath),
+    RequestPath = LocalProductImageStorage.PublicPath,
+
+    // Every upload gets a new random name, so a URL never changes its content.
+    OnPrepareResponse = context =>
+        context.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable"
+});
 
 app.UseAuthentication();
 

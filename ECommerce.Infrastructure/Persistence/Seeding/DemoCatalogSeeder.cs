@@ -50,6 +50,7 @@ public sealed class DemoCatalogSeeder(
                 Price = product.Price,
                 Quantity = product.Quantity,
                 ImageUrl = product.ImageUrl,
+                SeedKey = product.SeedKey,
                 Category = categories[Normalize(category.Name)],
                 SellerProfileId = storeIds[category.Seller.UserId],
                 IsActive = true,
@@ -64,8 +65,8 @@ public sealed class DemoCatalogSeeder(
     }
 
     /// <summary>
-    /// The image path identifies a demo product because users cannot set or
-    /// change it. The seller is not compared: deleting a store detaches its
+    /// The seed key identifies a demo product because users cannot set or
+    /// change it, unlike the image. The seller is not compared: deleting a store detaches its
     /// products, and they must not be created again for a new store.
     /// </summary>
     private async Task<List<(DemoCategory Category, DemoProduct Product)>> GetMissingProductsAsync(
@@ -80,14 +81,14 @@ public sealed class DemoCatalogSeeder(
             .Select(item => (item.Category, item.Product))
             .ToList();
 
-        var imageUrls = all.Select(item => item.Product.ImageUrl).ToList();
+        var seedKeys = all.Select(item => item.Product.SeedKey).ToList();
 
         var existing = await dbContext.Products
-            .Where(product => product.ImageUrl != null && imageUrls.Contains(product.ImageUrl))
-            .Select(product => product.ImageUrl!)
+            .Where(product => product.SeedKey != null && seedKeys.Contains(product.SeedKey))
+            .Select(product => product.SeedKey!)
             .ToListAsync(cancellationToken);
 
-        all.RemoveAll(item => existing.Contains(item.Product.ImageUrl));
+        all.RemoveAll(item => existing.Contains(item.Product.SeedKey));
 
         return all;
     }

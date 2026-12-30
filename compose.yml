@@ -86,10 +86,13 @@ services:
       SeedAdmin__Password: ${SEED_ADMIN_PASSWORD:?Set SEED_ADMIN_PASSWORD in .env}
       DemoData__Enabled: ${DEMO_DATA_ENABLED:-false}
       DemoData__Password: ${DEMO_DATA_PASSWORD:-}
+      ImageStorage__RootPath: /app/uploads
       PaymentService__BaseUrl: http://payment-service:8080/
       PaymentService__InternalApiKey: ${PAYMENT_INTERNAL_API_KEY:?Set PAYMENT_INTERNAL_API_KEY in .env}
     ports:
       - "127.0.0.1:${API_PORT:-8080}:8080"
+    volumes:
+      - product_images:/app/uploads
     depends_on:
       sqlserver:
         condition: service_healthy
@@ -190,6 +193,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  product_images:
   sqlserver_data:
   rabbitmq_data:
   seq_data:

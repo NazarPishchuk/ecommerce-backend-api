@@ -58,6 +58,8 @@ public static class RateLimitingExtensions
                     context => FixedWindow(UserOrIpKey(context), limits.CheckoutPerMinute));
                 limiter.AddPolicy(RateLimitPolicies.Payment,
                     context => FixedWindow(UserOrIpKey(context), limits.PaymentPerMinute));
+                limiter.AddPolicy(RateLimitPolicies.ImageUpload,
+                    context => FixedWindow(UserOrIpKey(context), limits.ImageUploadPerMinute));
             });
 
         return services;

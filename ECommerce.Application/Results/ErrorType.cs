@@ -9,6 +9,7 @@ public enum ErrorType
     Unauthorized,
     Forbidden,
     Failure,
+    PayloadTooLarge,
 
     /// <summary>
     /// A dependency did not answer or its answer is unknown; the operation

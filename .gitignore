@@ -478,5 +478,8 @@ $RECYCLE.BIN/
 # Windows shortcuts
 *.lnk
 
+# Uploaded product images of a local run
+/ECommerce.Api/App_Data/
+
 # Vim temporary swap files
 *.swp
