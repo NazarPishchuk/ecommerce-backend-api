@@ -10,4 +10,5 @@ public static class IdentityErrorCodes
     public const string TokenVersionUpdateFailed = "Identity.TokenVersionUpdateFailed";
     public const string SellerBanFailed = "Identity.SellerBanFailed";
     public const string SellerUnbanFailed = "Identity.SellerUnbanFailed";
+    public const string ConcurrencyConflict = "Identity.ConcurrencyConflict";
 }

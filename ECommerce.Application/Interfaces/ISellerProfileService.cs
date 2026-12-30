@@ -43,6 +43,15 @@ public interface ISellerProfileService
         int id,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Lifts the ban of a user whose store may already be deleted. The
+    /// Seller role is granted again only if the store still exists. Does
+    /// nothing if the user is not banned.
+    /// </summary>
+    Task<Result> UnbanSellerByUserIdAsync(
+        string userId,
+        CancellationToken cancellationToken);
+
     Task<Result<IReadOnlyList<GetAdminSellerProfileDto>>> GetAdminSellerProfileListAsync(
         CancellationToken cancellationToken);
 }

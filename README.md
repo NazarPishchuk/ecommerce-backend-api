@@ -83,7 +83,7 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 
 - Create, view, update and delete a seller profile; public seller listing.
 - Deleting a profile deactivates and detaches its products, removes the `Seller` role, and rotates the token version.
-- Admins can list seller profiles, **ban** and **unban** sellers (role removal plus token revocation take effect immediately), and delete profiles.
+- Admins can list seller profiles, **ban** and **unban** sellers (role removal plus token revocation take effect immediately), and delete profiles. Deleting a banned seller's store keeps the ban; the user can still be unbanned by user id and may then open a new store.
 
 ### Shopping cart
 
@@ -509,6 +509,7 @@ Request and response bodies use camelCase JSON; enums are serialized as strings.
 | | `GET /api/sellerprofiles/mine`, `PUT /api/sellerprofiles`, `DELETE /api/sellerprofiles` | Seller |
 | | `GET /api/admin/sellerprofiles`, `DELETE /api/admin/sellerprofiles/{id}` | Admin |
 | | `PATCH /api/admin/sellerprofiles/{id}/ban`, `PATCH /api/admin/sellerprofiles/{id}/unban` | Admin |
+| | `PATCH /api/admin/users/{userId}/unban-seller` | Admin |
 | **Cart** | `GET /api/carts`, `POST /api/carts/items` | Customer |
 | | `PATCH /api/carts/items/{id}/increment`, `PATCH /api/carts/items/{id}/decrement`, `DELETE /api/carts/items/{id}` | Customer |
 | **Orders** | `POST /api/orders` (checkout), `GET /api/orders`, `GET /api/orders/{id}` | Customer (own orders) |
