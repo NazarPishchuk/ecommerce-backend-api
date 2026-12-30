@@ -209,6 +209,24 @@ public sealed class ProductStockTests(SqlServerFixture sqlServer)
     }
 
     [Fact]
+    public async Task Http_CreateWithNegativeStock_Returns400_AndSavesNothing()
+    {
+        var shop = await Host.SeedShopAsync();
+        var categoryId = await GetCategoryIdAsync(shop.ProductId);
+
+        var response = await (_api ??= new ApiFactory(Host.ConnectionString))
+            .CreateClientFor(shop.SellerId, AppRoles.Seller)
+            .PostAsync(
+                "/api/products",
+                ApiClientExtensions.Json(
+                    $$"""{"name":"Created","description":"New","price":1,"quantity":-1,"categoryId":{{categoryId}}}"""));
+
+        await ApiClientExtensions.AssertInvalidFieldAsync(response, "Quantity");
+        Assert.Equal(1, await Host.QueryAsync(db => db.Products
+            .CountAsync(product => product.CategoryId == categoryId)));
+    }
+
+    [Fact]
     public async Task Http_EditRejectsAQuantity_AndStockHasItsOwnEndpoint()
     {
         var shop = await Host.SeedShopAsync(stock: 10);
