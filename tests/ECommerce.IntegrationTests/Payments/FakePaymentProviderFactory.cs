@@ -1,4 +1,5 @@
 using ECommerce.FakePaymentProvider.Services;
+using ECommerce.IntegrationTests.FakePaymentProvider;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -9,11 +10,13 @@ using ProviderEntryPoint = ECommerce.FakePaymentProvider.Controllers.PaymentsCon
 namespace ECommerce.IntegrationTests.Payments;
 
 /// <summary>
-/// The real FakePaymentProvider in-process, on its own clock. Its webhooks
+/// The real FakePaymentProvider in-process, on its own clock and its own
+/// SQL Server database, which it migrates on startup. Its webhooks
 /// go through <paramref name="webhookHandler"/> (typically PaymentService's
 /// test server), created when the first webhook is sent.
 /// </summary>
 public sealed class FakePaymentProviderFactory(
+    string connectionString,
     TimeProvider timeProvider,
     Func<HttpMessageHandler> webhookHandler,
     decimal? declinedRefundAmount = null) : WebApplicationFactory<ProviderEntryPoint>
@@ -21,6 +24,9 @@ public sealed class FakePaymentProviderFactory(
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+
+        builder.UseSetting("ConnectionStrings:FakePaymentProviderDbConnectionString", connectionString);
+        builder.UseSetting("Database:ApplyMigrationsOnStartup", "true");
 
         builder.UseSetting("FakePaymentProvider:MerchantApiKey", PaymentServiceFactory.ProviderApiKey);
 
@@ -54,5 +60,5 @@ public sealed class FakePaymentProviderFactory(
             scope.ServiceProvider.GetRequiredService<IPaymentSessionService>());
     }
 
-    public IPaymentSessionStore Store => Services.GetRequiredService<IPaymentSessionStore>();
+    public FakeProviderDatabase Database { get; } = new(connectionString);
 }

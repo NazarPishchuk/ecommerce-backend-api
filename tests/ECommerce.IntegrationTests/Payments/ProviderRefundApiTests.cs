@@ -2,6 +2,8 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using ECommerce.FakePaymentProvider.Entities;
+using ECommerce.IntegrationTests.FakePaymentProvider;
+using ECommerce.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -13,7 +15,9 @@ namespace ECommerce.IntegrationTests.Payments;
 /// merchant key and is idempotent by refund id. The customer-facing
 /// checkout page and session creation stay as they were.
 /// </summary>
-public sealed class ProviderRefundApiTests : IAsyncLifetime
+[Collection(SqlServerCollection.Name)]
+public sealed class ProviderRefundApiTests(FakeProviderDatabaseFixture fixture)
+    : IClassFixture<FakeProviderDatabaseFixture>, IAsyncLifetime
 {
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.UtcNow);
     private FakePaymentProviderFactory _provider = null!;
@@ -21,6 +25,7 @@ public sealed class ProviderRefundApiTests : IAsyncLifetime
     public Task InitializeAsync()
     {
         _provider = new FakePaymentProviderFactory(
+            fixture.Database.ConnectionString,
             _clock,
             () => new NoWebhookHandler());
 
@@ -29,15 +34,8 @@ public sealed class ProviderRefundApiTests : IAsyncLifetime
 
     public async Task DisposeAsync() => await _provider.DisposeAsync();
 
-    private PaymentSession CreateSession(FakePaymentStatus status = FakePaymentStatus.Succeeded)
-    {
-        var session = _provider.Store.GetOrCreate(
-            Guid.NewGuid(), 100m, "EUR", _clock.GetUtcNow().AddMinutes(30)).Session!;
-
-        session.Status = status;
-
-        return session;
-    }
+    private Task<PaymentSession> CreateSessionAsync(FakePaymentStatus status = FakePaymentStatus.Succeeded) =>
+        fixture.Database.SeedSessionAsync(_clock.GetUtcNow(), status: status);
 
     private HttpClient CreateClient(params string[] apiKeys)
     {
@@ -67,7 +65,7 @@ public sealed class ProviderRefundApiTests : IAsyncLifetime
     [MemberData(nameof(InvalidKeys))]
     public async Task RefundWithoutTheMerchantKey_Is401_AndNothingIsRefunded(string[] apiKeys)
     {
-        var session = CreateSession();
+        var session = await CreateSessionAsync();
         using var client = CreateClient(apiKeys);
 
         using var valid = await PostRefundAsync(client, session.Id, new { refundId = Guid.NewGuid(), amount = 10m, currency = "EUR" });
@@ -75,13 +73,13 @@ public sealed class ProviderRefundApiTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.Unauthorized, valid.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, invalid.StatusCode);
-        Assert.Empty(_provider.Store.GetRefunds(session.Id));
+        Assert.Empty(await fixture.Database.ReadRefundsAsync(session.Id));
     }
 
     [Fact]
     public async Task RefundWithTheMerchantKey_Is201_ThenTheSameRefundWith200()
     {
-        var session = CreateSession();
+        var session = await CreateSessionAsync();
         var refundId = Guid.NewGuid();
         using var client = CreateClient(PaymentServiceFactory.ProviderApiKey);
         var body = new { refundId, amount = 30m, currency = "eur" };
@@ -105,13 +103,13 @@ public sealed class ProviderRefundApiTests : IAsyncLifetime
         Assert.Equal("Succeeded", root.GetProperty("status").GetString());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("failureCode").ValueKind);
 
-        Assert.Single(_provider.Store.GetRefunds(session.Id));
+        Assert.Single(await fixture.Database.ReadRefundsAsync(session.Id));
     }
 
     [Fact]
     public async Task BusinessRefusal_IsAFailedRefund_NotAnError()
     {
-        var session = CreateSession(FakePaymentStatus.Failed);
+        var session = await CreateSessionAsync(FakePaymentStatus.Failed);
         using var client = CreateClient(PaymentServiceFactory.ProviderApiKey);
 
         using var response = await PostRefundAsync(client, session.Id, new { refundId = Guid.NewGuid(), amount = 10m, currency = "EUR" });
@@ -125,7 +123,7 @@ public sealed class ProviderRefundApiTests : IAsyncLifetime
     [Fact]
     public async Task UnknownPayment_MismatchAndInvalidBody_AreNotStored()
     {
-        var session = CreateSession();
+        var session = await CreateSessionAsync();
         var refundId = Guid.NewGuid();
         using var client = CreateClient(PaymentServiceFactory.ProviderApiKey);
         (await PostRefundAsync(client, session.Id, new { refundId, amount = 10m, currency = "EUR" })).Dispose();
@@ -139,7 +137,7 @@ public sealed class ProviderRefundApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Conflict, mismatch.StatusCode);
         Assert.Contains("Refund.ParametersMismatch", await mismatch.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-        Assert.Single(_provider.Store.GetRefunds(session.Id));
+        Assert.Single(await fixture.Database.ReadRefundsAsync(session.Id));
     }
 
     [Fact]
@@ -163,6 +161,24 @@ public sealed class ProviderRefundApiTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         Assert.Contains(sessionId!, await page.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task SessionAmountWithMoreThanTwoDecimals_Is400_AndIsNotStored()
+    {
+        var paymentId = Guid.NewGuid();
+        using var client = CreateClient();
+
+        using var response = await client.PostAsJsonAsync("api/payments", new
+        {
+            paymentId,
+            amount = 10.001m,
+            currency = "EUR",
+            expiresAtUtc = _clock.GetUtcNow().AddMinutes(30)
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(0, await fixture.Database.CountSessionsAsync(paymentId));
     }
 
     [Theory]

@@ -1,5 +1,8 @@
 using ECommerce.FakePaymentProvider.Configuration;
+using ECommerce.FakePaymentProvider.Persistence;
 using ECommerce.FakePaymentProvider.Services;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -24,7 +27,11 @@ builder.Services.AddRazorPages();
 
 builder.Services.AddSingleton(TimeProvider.System);
 
-builder.Services.AddSingleton<IPaymentSessionStore, PaymentSessionStore>();
+builder.Services.AddDbContext<FakePaymentProviderDbContext>(options =>
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("FakePaymentProviderDbConnectionString")));
+
+builder.Services.AddScoped<IPaymentSessionStore, PaymentSessionStore>();
 
 builder.Services.AddScoped<IPaymentSessionService, PaymentSessionService>();
 
@@ -33,6 +40,27 @@ builder.Services.AddHttpClient<
     PaymentWebhookSender>();
 
 var app = builder.Build();
+
+if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var database = scope.ServiceProvider.GetRequiredService<FakePaymentProviderDbContext>().Database;
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            await database.MigrateAsync();
+            break;
+        }
+        catch (SqlException exception) when (
+            attempt < 12 && exception.Number is 1801 or 4060 or 53 or 233 or 40 or 2 or -2)
+        {
+            app.Logger.LogWarning(exception,
+                "SQL Server is still starting. Retrying fake payment provider migrations in 5 seconds.");
+            await Task.Delay(TimeSpan.FromSeconds(5));
+        }
+    }
+}
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

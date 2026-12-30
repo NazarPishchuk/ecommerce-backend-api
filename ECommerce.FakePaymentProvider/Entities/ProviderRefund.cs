@@ -21,5 +21,5 @@ public sealed class ProviderRefund
     /// <summary>Set only for <see cref="ProviderRefundStatus.Failed"/>.</summary>
     public string? FailureCode { get; init; }
 
-    public DateTime CreatedAt { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
 }

@@ -28,7 +28,7 @@ public class PaymentWebhookSender(
             session.Id,
             session.PaymentId,
             session.Status.ToString(),
-            session.PaidAt);
+            session.PaidAt?.UtcDateTime);
 
         var json = JsonSerializer.Serialize(
             dto,

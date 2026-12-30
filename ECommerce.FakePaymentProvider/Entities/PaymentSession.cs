@@ -16,10 +16,10 @@ public class PaymentSession
     /// </summary>
     public DateTimeOffset ExpiresAtUtc { get; init; }
 
-    public FakePaymentStatus Status { get; set; } =
+    public FakePaymentStatus Status { get; init; } =
         FakePaymentStatus.Pending;
 
-    public DateTime CreatedAt { get; init; }
+    public DateTimeOffset CreatedAt { get; init; }
 
-    public DateTime? PaidAt { get; set; }
+    public DateTimeOffset? PaidAt { get; init; }
 }

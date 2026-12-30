@@ -36,5 +36,12 @@ public record CreatePaymentSessionDto : IValidatableObject
                 "ExpiresAtUtc is required.",
                 [nameof(ExpiresAtUtc)]);
         }
+
+        if (decimal.Round(Amount, 2) != Amount)
+        {
+            yield return new ValidationResult(
+                "Amount must have at most two decimal places.",
+                [nameof(Amount)]);
+        }
     }
 }
