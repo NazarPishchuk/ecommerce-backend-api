@@ -181,10 +181,6 @@ public class OrderService(
 
         orderRepository.Add(order);
 
-        await cartRepository.DeleteAllItemsAsync(
-            cart.Id,
-            cancellationToken);
-
         await unitOfWork.SaveChangesAsync(
             cancellationToken);
 
