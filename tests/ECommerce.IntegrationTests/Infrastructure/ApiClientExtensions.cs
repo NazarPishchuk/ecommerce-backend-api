@@ -1,5 +1,8 @@
+using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json.Nodes;
 using ECommerce.Api.Controllers;
 using ECommerce.Application.Interfaces;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -32,4 +35,29 @@ public static class ApiClientExtensions
     /// <summary>Raw JSON, so numbers are sent exactly as written.</summary>
     public static StringContent Json(string json) =>
         new(json, Encoding.UTF8, "application/json");
+
+    /// <summary>
+    /// Asserts the status and the business error code (null for errors
+    /// without one). Returns the problem body for further checks.
+    /// </summary>
+    public static async Task<JsonObject> AssertProblemAsync(
+        HttpResponseMessage response,
+        HttpStatusCode status,
+        string? code)
+    {
+        Assert.Equal(status, response.StatusCode);
+
+        var problem = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Equal(code, problem["code"]?.GetValue<string>());
+
+        return problem;
+    }
+
+    /// <summary>Asserts a 400 whose only invalid field is <paramref name="field"/>.</summary>
+    public static async Task AssertInvalidFieldAsync(HttpResponseMessage response, string field)
+    {
+        var problem = await AssertProblemAsync(response, HttpStatusCode.BadRequest, code: null);
+
+        Assert.Equal(field, Assert.Single(problem["errors"]!.AsObject()).Key);
+    }
 }
