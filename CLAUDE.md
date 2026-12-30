@@ -18,7 +18,7 @@ Serilog + Seq (API only), MailKit + Mailpit, AutoMapper, Docker Compose.
 | `ECommerce.Contracts` | — | Event records and routing keys shared across services |
 | `ECommerce.PaymentService` | Contracts | Payments API, signed provider webhook, outbox; own `PaymentDb` and migrations (`Persistence/Migrations`) |
 | `ECommerce.NotificationService` | Contracts | Worker that consumes email requests and sends them over SMTP; own `NotificationDb` and migrations |
-| `ECommerce.FakePaymentProvider` | — | Payment-provider simulator: checkout sessions in memory, Razor checkout page, webhook sender |
+| `ECommerce.FakePaymentProvider` | — | Payment-provider simulator: checkout sessions and refunds, Razor checkout page, webhook sender; own `FakePaymentProviderDb` and migrations (`Persistence/Migrations`) |
 
 ## Commands
 ```bash
@@ -39,9 +39,10 @@ docker compose -f compose.yml -f compose.ide.yml up -d sqlserver rabbitmq seq ma
 
 # New migration (main API database)
 dotnet ef migrations add <Name> --project ECommerce.Infrastructure --startup-project ECommerce.Api
-# PaymentService / NotificationService keep their own migrations
+# PaymentService / NotificationService / FakePaymentProvider keep their own migrations
 dotnet ef migrations add <Name> --project ECommerce.PaymentService
 dotnet ef migrations add <Name> --project ECommerce.NotificationService
+dotnet ef migrations add <Name> --project ECommerce.FakePaymentProvider
 ```
 Migrations are applied on startup when `Database__ApplyMigrationsOnStartup=true` (set in Compose).
 Default local ports: API 8080, PaymentService 8081, FakePaymentProvider 8082, Mailpit 8025, RabbitMQ UI 15672, Seq 5341.
