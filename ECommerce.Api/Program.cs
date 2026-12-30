@@ -1,10 +1,12 @@
 ﻿using ECommerce.Api.ErrorHandling;
+using ECommerce.Api.HealthChecks;
 using ECommerce.Application.Authentication;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Mapping;
 using ECommerce.Application.Orders;
 using ECommerce.Application.Services;
 using ECommerce.Infrastructure.Authentication;
+using ECommerce.Infrastructure.HealthChecks;
 using ECommerce.Infrastructure.Identity;
 using ECommerce.Infrastructure.Messaging;
 using ECommerce.Infrastructure.Messaging.Payments;
@@ -17,10 +19,12 @@ using ECommerce.Infrastructure.Persistence.Repositories;
 using ECommerce.Infrastructure.Persistence.Seeding;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 using Serilog;
@@ -382,6 +386,21 @@ builder.Services.AddScoped<PaymentEventHandler>();
 builder.Services.AddScoped<RefundEventHandler>();
 builder.Services.AddHostedService<PaymentEventsConsumer>();
 
+// The API still serves requests and keeps outgoing messages in the outbox
+// without RabbitMQ, so losing the broker only degrades readiness.
+builder.Services.AddSingleton<RabbitMqHealthCheck>();
+builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseHealthCheck>(
+        "database",
+        HealthStatus.Unhealthy,
+        tags: ["ready"],
+        timeout: TimeSpan.FromSeconds(3))
+    .AddCheck<RabbitMqHealthCheck>(
+        "rabbitmq",
+        HealthStatus.Degraded,
+        tags: ["ready"],
+        timeout: TimeSpan.FromSeconds(3));
+
 var app = builder.Build();
 
 if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
@@ -443,5 +462,24 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+
+// Short-circuited: routing runs these endpoints directly, without the
+// middleware above. Otherwise a request with a bearer token would query the
+// database for its token version, even on the liveness endpoint.
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = _ => false,
+    ResponseWriter = HealthCheckResponseWriter.WriteStatusAsync
+})
+    .AllowAnonymous()
+    .ShortCircuit();
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+    ResponseWriter = HealthCheckResponseWriter.WriteStatusWithChecksAsync
+})
+    .AllowAnonymous()
+    .ShortCircuit();
 
 app.Run();
