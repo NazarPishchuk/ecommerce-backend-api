@@ -13,6 +13,7 @@
 **/bin/
 **/obj/
 **/TestResults/
+**/App_Data/
 *.user
 *.suo
 *.log

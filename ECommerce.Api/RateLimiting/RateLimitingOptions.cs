@@ -27,4 +27,7 @@ public sealed class RateLimitingOptions
 
     [Range(1, int.MaxValue)]
     public int PaymentPerMinute { get; init; }
+
+    [Range(1, int.MaxValue)]
+    public int ImageUploadPerMinute { get; init; }
 }

@@ -78,6 +78,11 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 - Each listed product carries its `sellerProfileId` and `storeName`, so a product card can link to its store.
 - Sellers create, update, activate and deactivate their own products; admins block and unblock any product. A blocked product cannot be re-activated by its seller.
 - Editing a product never changes its stock. Sellers change stock by a relative adjustment (`{ "adjustment": -3 }`), so concurrent sales are not overwritten. An adjustment that would make stock negative, or leave no room for units that pending orders can still return, gets `409 Product.InvalidStockAdjustment`.
+- Sellers upload, replace and remove one image per product:
+  - `PUT /api/products/{id}/image` takes `multipart/form-data` with one file field `file` and returns `200 { "imageUrl": "/images/uploads/<random>.webp" }`. `DELETE /api/products/{id}/image` returns `204`, also when there is no image.
+  - JPEG, PNG and WebP are accepted, decided by the file content; file name and `Content-Type` are ignored. Limits: 5 MB, 40 megapixels and 10 uploads per minute and user.
+  - The image is turned upright (EXIF orientation), reduced to fit 1200×1200 and stored as WebP. The original file and its metadata, such as GPS data, are never stored.
+  - Errors: `400 Product.InvalidImage`, `400 Product.TooManyPixels`, `413 Product.ImageTooLarge`, `404 Product.NotFound` (also for another seller's product), and `409 Product.ImageChanged` when another request changed the image at the same time. Clients should check the file size first: a server may close the connection while a far too large body is still being sent, and the client then sees a network error instead of the `413`.
 - Stock status is derived (`OutOfStock` at 0, `LowStock` at 5 or fewer, otherwise `InStock`).
 - Categories are admin-managed, unique by normalized name, and cannot be deleted while they contain products.
 
@@ -183,6 +188,7 @@ The client calls the main REST API. Its application and domain layers handle req
 | **Security and identity** | ASP.NET Core Identity (EF stores), JWT Bearer authentication (HS256), role-based authorization, HMAC-SHA256 webhook signatures |
 | **Messaging** | RabbitMQ 4 (management image), `RabbitMQ.Client` 7.2, publisher confirms, quorum queues, dead-letter exchanges, TTL retry queues |
 | **Background processing** | `BackgroundService` workers: outbox processors (API, PaymentService), payment-result consumer (API), email consumer (NotificationService) |
+| **Images** | SkiaSharp 4.159 (decoding, resizing, WebP encoding) |
 | **Payments** | Dedicated PaymentService plus a simulated provider (`FakePaymentProvider`) |
 | **Email** | MailKit 4.18 (SMTP, STARTTLS or plain), Mailpit for local capture |
 | **Observability** | Serilog (`Serilog.AspNetCore`, console and Seq sinks) in the API with request logging; default console logging in the other services |
@@ -233,6 +239,7 @@ ecommerce-backend-api/
 │   ├── Persistence/                     #   DbContext, configurations, repositories, outbox/inbox, seeding
 │   ├── Identity/  Authentication/       #   IdentityService, ApplicationUser, JWT generation
 │   ├── Messaging/                       #   RabbitMQ publisher, payment-result consumer + topology
+│   ├── Images/                          #   image processing (SkiaSharp), local file storage
 │   ├── Orders/                          #   expired order cancellation worker
 │   └── Migrations/                      #   ECommerceDb migrations
 │
@@ -386,7 +393,7 @@ Service names: `sqlserver`, `rabbitmq`, `seq`, `mailpit`, `api`, `payment-servic
 
 ```bash
 docker compose down        # stop and remove containers, keep data volumes
-docker compose down -v     # also delete the SQL Server, RabbitMQ, Seq and Mailpit volumes
+docker compose down -v     # also delete the SQL Server, RabbitMQ, Seq, Mailpit and product image volumes
 ```
 
 Rebuild after code changes with `docker compose up -d --build`.
@@ -507,6 +514,7 @@ Request and response bodies use camelCase JSON; enums are serialized as strings.
 | | `GET /api/products/mine`, `GET /api/products/{id}/mine` | Seller |
 | | `POST /api/products`, `PUT /api/products/{id}` | Seller |
 | | `PATCH /api/products/{id}/stock` | Seller |
+| | `PUT /api/products/{id}/image`, `DELETE /api/products/{id}/image` | Seller |
 | | `PATCH /api/products/{id}/activate`, `PATCH /api/products/{id}/deactivate` | Seller |
 | | `PATCH /api/products/{id}/block`, `PATCH /api/products/{id}/unblock` | Admin |
 | **Seller profiles** | `GET /api/sellerprofiles`, `GET /api/sellerprofiles/{id}` | public |
@@ -584,7 +592,8 @@ PaymentService validates the signature and payload, applies the conditional stat
 
 **Containers and startup**
 - `compose.yml` defines eight services. SQL Server and RabbitMQ have health checks; the API waits for both (and for Seq and PaymentService to have started), PaymentService waits for both plus the provider, the provider waits for SQL Server, and NotificationService waits for both plus Mailpit.
-- Every service uses `restart: unless-stopped`. Named volumes persist SQL Server, RabbitMQ, Seq and Mailpit data.
+- Every service uses `restart: unless-stopped`. Named volumes persist SQL Server, RabbitMQ, Seq and Mailpit data and the uploaded product images.
+- Uploaded images are files in the folder `ImageStorage:RootPath`: `/app/uploads` on the volume `product_images` in Compose, `ECommerce.Api/App_Data/uploads` (ignored by Git) in an IDE. The API creates the folder at startup and serves it publicly under `/images/uploads` with `Cache-Control: public, max-age=31536000, immutable`; every upload gets a new name. Other storage can replace it by implementing `IProductImageStorage`.
 - Application images are multi-stage builds; NotificationService runs on the lighter `runtime` image since it has no HTTP surface.
 
 **Migrations**

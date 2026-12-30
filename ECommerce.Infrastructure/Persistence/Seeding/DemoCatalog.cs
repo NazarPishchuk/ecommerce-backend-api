@@ -10,11 +10,18 @@ public sealed record DemoProduct(
     string Name,
     decimal Price,
     int Quantity,
-    string Description);
+    string Description)
+{
+    /// <summary>
+    /// Stored as Product.SeedKey. The original image path, because existing
+    /// databases got their keys from the image column.
+    /// </summary>
+    public string SeedKey => ImageUrl;
+}
 
 /// <summary>
 /// The demo catalog created by <see cref="DemoCatalogSeeder"/>.
-/// Do not change the image paths: they identify the products that existing
+/// Do not change the image paths: they are the seed keys of the products that existing
 /// databases already contain, so a changed path would add a second product.
 /// </summary>
 public static class DemoCatalog

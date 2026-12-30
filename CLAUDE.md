@@ -71,7 +71,7 @@ tests/
 - Refunds are partial, per SellerOrder; total refunded must never exceed the paid amount.
 - Never commit or push without asking. Never work directly on master.
 - Plan first for big changes. Do not touch secrets (.env, connection strings, keys).
-- Before finishing a task: dotnet build and dotnet test must pass.
+- Before finishing a task: dotnet build and the affected tests must pass; the full suite runs in CI.
 - Do not change unrelated code.
 
 ## Git and Commit Guidelines

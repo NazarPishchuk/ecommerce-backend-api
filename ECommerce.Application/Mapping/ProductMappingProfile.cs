@@ -54,13 +54,15 @@ public class ProductMappingProfile : Profile
                             ? StockStatus.LowStock
                             : StockStatus.InStock));
 
-        // Sellers do not control the image; an update keeps the stored path.
+        // The image has its own endpoints; an update keeps the stored path.
         CreateMap<CreateProductDto, Product>()
-            .ForMember(dest => dest.ImageUrl, opt => opt.Ignore());
+            .ForMember(dest => dest.ImageUrl, opt => opt.Ignore())
+            .ForMember(dest => dest.SeedKey, opt => opt.Ignore());
 
         // Stock changes only through atomic updates, never through an edit.
         CreateMap<UpdateProductDto, Product>()
             .ForMember(dest => dest.ImageUrl, opt => opt.Ignore())
+            .ForMember(dest => dest.SeedKey, opt => opt.Ignore())
             .ForMember(dest => dest.Quantity, opt => opt.Ignore());
     }
 }

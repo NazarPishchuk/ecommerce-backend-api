@@ -115,5 +115,13 @@ public sealed class FaultyProductRepository(
         CancellationToken cancellationToken) =>
         inner.TryAdjustStockAsync(id, sellerProfileId, adjustment, cancellationToken);
 
+    public Task<bool> TryReplaceImageUrlAsync(
+        int id,
+        int sellerProfileId,
+        string? previousImageUrl,
+        string? newImageUrl,
+        CancellationToken cancellationToken) =>
+        inner.TryReplaceImageUrlAsync(id, sellerProfileId, previousImageUrl, newImageUrl, cancellationToken);
+
     public void Add(Product product) => inner.Add(product);
 }
