@@ -7,6 +7,9 @@ public class Product
     public string Description { get; set; } = null!;
     public decimal Price { get; set; }
     public int Quantity { get; set; }
+
+    /// <summary>Root-relative URL path, for example /images/products/headphones.webp.</summary>
+    public string? ImageUrl { get; set; }
     
     public int CategoryId { get; set; }
     public Category Category { get; set; } = null!;

@@ -10,6 +10,8 @@ public class GetCartItemDto
 
     public string ProductName { get; set; } = null!; //select from np
 
+    public string? ImageUrl { get; set; }
+
     public decimal Price { get; set; } //selecrt from np
 
     public int Quantity { get; set; } //auto

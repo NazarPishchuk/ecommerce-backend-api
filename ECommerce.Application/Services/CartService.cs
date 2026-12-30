@@ -84,6 +84,7 @@ public class CartService(
                 Id = item.Id,
                 ProductId = item.ProductId,
                 ProductName = item.Product.Name,
+                ImageUrl = item.Product.ImageUrl,
                 Price = item.Product.Price,
                 Quantity = item.Quantity,
                 AvailableQuantity = item.Product.Quantity,
