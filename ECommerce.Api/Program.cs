@@ -195,6 +195,8 @@ builder.Services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
 
 builder.Services.AddScoped<IAuthService, AuthService>();
 
+builder.Services.AddSingleton<IDemoMode, DemoMode>();
+
 var authSessionOptions = builder.Configuration
     .GetSection(AuthSessionOptions.SectionName)
     .Get<AuthSessionOptions>()
@@ -386,6 +388,16 @@ builder.Services
                         out var tokenVersion))
                 {
                     context.Fail("Invalid token.");
+                    return;
+                }
+
+                var demoMode = context.HttpContext
+                    .RequestServices
+                    .GetRequiredService<IDemoMode>();
+
+                if (!demoMode.AllowsSessionOf(userId))
+                {
+                    context.Fail("Demo mode is disabled.");
                     return;
                 }
 

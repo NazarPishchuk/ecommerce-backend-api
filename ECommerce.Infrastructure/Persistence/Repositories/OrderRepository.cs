@@ -15,7 +15,8 @@ namespace ECommerce.Infrastructure.Persistence.Repositories;
 
 public class OrderRepository(
     ECommerceDbContext dbContext,
-    IConfigurationProvider mapperConfiguration) : IOrderRepository
+    IConfigurationProvider mapperConfiguration,
+    IDemoMode demoMode) : IOrderRepository
 {
     public void Add(Order order)
     {
@@ -390,10 +391,11 @@ public class OrderRepository(
         if (filter.EmailSearch is { } search)
         {
             var orderId = filter.OrderId;
+            var customers = dbContext.Users.WherePersonalDataIsSearchable(demoMode);
 
             query = query.Where(x =>
                 x.Id == orderId ||
-                dbContext.Users.Any(user =>
+                customers.Any(user =>
                     user.Id == x.UserId &&
                     user.Email!.Contains(search)));
         }

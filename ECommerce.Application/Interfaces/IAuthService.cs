@@ -20,6 +20,15 @@ public interface IAuthService
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Like <see cref="LoginAsync"/>, but for a demo account and without a
+    /// password. Ignores a lockout: anybody could lock a shared account.
+    /// </summary>
+    Task<Result<AuthSession>> DemoLoginAsync(
+        DemoLoginRequest request,
+        string? currentRefreshToken,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// Replaces the refresh token. Fails only if the token itself cannot be
     /// used; an infrastructure error is thrown instead.
     /// </summary>

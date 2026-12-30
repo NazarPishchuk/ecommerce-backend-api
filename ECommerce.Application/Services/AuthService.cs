@@ -17,6 +17,7 @@ public sealed class AuthService(
                 ICartRepository cartRepository,
                 IRefreshTokenRepository refreshTokenRepository,
                 AuthSessionOptions sessionOptions,
+                IDemoMode demoMode,
                 TimeProvider timeProvider) : IAuthService
 {
     /// <summary>
@@ -100,8 +101,37 @@ public sealed class AuthService(
                 userIdResult.Error!);
         }
 
-        var userId = userIdResult.Value!;
+        return await StartSessionAsync(
+            userIdResult.Value!,
+            currentRefreshToken,
+            cancellationToken);
+    }
 
+    public async Task<Result<AuthSession>> DemoLoginAsync(
+        DemoLoginRequest request,
+        string? currentRefreshToken,
+        CancellationToken cancellationToken)
+    {
+        var userId = demoMode.FindUserId(request.Account);
+
+        if (userId is null)
+        {
+            return Result<AuthSession>.Failure(
+                new Error(
+                    AuthErrorCodes.UnknownDemoAccount,
+                    ErrorType.Validation,
+                    "Unknown demo account."));
+        }
+
+        return await StartSessionAsync(userId, currentRefreshToken, cancellationToken);
+    }
+
+    /// <summary>Signs in a user whose identity has already been checked.</summary>
+    private async Task<Result<AuthSession>> StartSessionAsync(
+        string userId,
+        string? currentRefreshToken,
+        CancellationToken cancellationToken)
+    {
         var accessResult = await GenerateAccessTokenAsync(userId);
 
         if (accessResult.IsFailure)
@@ -146,7 +176,10 @@ public sealed class AuthService(
 
         var token = await refreshTokenRepository.GetStateAsync(tokenHash, cancellationToken);
 
-        if (token is null || token.IsSessionRevoked || token.SessionExpiresAtUtc <= now)
+        if (token is null ||
+            token.IsSessionRevoked ||
+            token.SessionExpiresAtUtc <= now ||
+            !demoMode.AllowsSessionOf(token.UserId))
         {
             return InvalidRefreshToken();
         }

@@ -1,4 +1,5 @@
-﻿using ECommerce.Api.RateLimiting;
+﻿using ECommerce.Api.ErrorHandling;
+using ECommerce.Api.RateLimiting;
 using ECommerce.Application.Authentication;
 using ECommerce.Application.DTOs.Authentication;
 using ECommerce.Application.Interfaces;
@@ -38,6 +39,24 @@ public sealed class AuthController(
     public async Task<ActionResult<LoginResponse>> Login(LoginRequest request, CancellationToken cancellationToken)
     {
         var result = await authService.LoginAsync(
+            request,
+            Request.Cookies[RefreshTokenCookie],
+            cancellationToken);
+
+        if (result.IsFailure)
+        {
+            return MapError(result.Error!);
+        }
+
+        return SignedIn(result.Value!);
+    }
+
+    [HttpPost("demo-login")]
+    [DemoModeOnly]
+    [EnableRateLimiting(RateLimitPolicies.Login)]
+    public async Task<ActionResult<LoginResponse>> DemoLogin(DemoLoginRequest request, CancellationToken cancellationToken)
+    {
+        var result = await authService.DemoLoginAsync(
             request,
             Request.Cookies[RefreshTokenCookie],
             cancellationToken);

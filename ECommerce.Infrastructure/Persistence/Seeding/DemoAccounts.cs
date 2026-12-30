@@ -1,15 +1,17 @@
 namespace ECommerce.Infrastructure.Persistence.Seeding;
 
 /// <summary>
-/// A demo user. Accounts with a store are sellers; no other role can be
-/// configured, so a demo account is never an administrator.
+/// A demo user. Accounts with a store are sellers. The admin account is an
+/// administrator only: it is not a customer and has no usable password, so
+/// demo mode is the only way to sign in to it.
 /// </summary>
 public sealed record DemoAccount(
     string UserId,
     string Email,
     string FirstName,
     string LastName,
-    DemoStore? Store = null);
+    DemoStore? Store = null,
+    bool IsAdmin = false);
 
 public sealed record DemoStore(string Name, string Description);
 
@@ -54,6 +56,13 @@ public static class DemoAccounts
             "Haven Living",
             "Home and lifestyle pieces that make every room warm, practical and inviting."));
 
+    public static readonly DemoAccount Admin = new(
+        "9d5e1c7a-3f64-4c0b-a2e8-61b7f0d4935c",
+        "admin@demo.example",
+        "Alex",
+        "Morgan",
+        IsAdmin: true);
+
     public static IReadOnlyList<DemoAccount> All { get; } =
-        [Customer, TechSeller, FashionSeller, HomeSeller];
+        [Customer, TechSeller, FashionSeller, HomeSeller, Admin];
 }
