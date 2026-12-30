@@ -1,10 +1,12 @@
-﻿using ECommerce.Application.Common;
+﻿using ECommerce.Api.RateLimiting;
+using ECommerce.Application.Common;
 using ECommerce.Application.DTOs.Common;
 using ECommerce.Application.DTOs.Orders.Customer;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 
 namespace ECommerce.Api.Controllers.Orders;
@@ -17,6 +19,7 @@ public class OrdersController(
     IOrderPaymentService orderPaymentService) : ApiControllerBase
 {
     [HttpPost]
+    [EnableRateLimiting(RateLimitPolicies.Checkout)]
     [Authorize(Roles = AppRoles.Customer)]
     [ProducesResponseType(typeof(GetOrderDto), StatusCodes.Status201Created)]
     public async Task<ActionResult<GetOrderDto>> CreateOrderAsync(
@@ -95,6 +98,7 @@ public class OrdersController(
     }
 
     [HttpPost("{id:int}/pay")]
+    [EnableRateLimiting(RateLimitPolicies.Payment)]
     [Authorize(Roles = AppRoles.Customer)]
     public async Task<IActionResult> Pay(
     int id,

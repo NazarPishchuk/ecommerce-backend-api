@@ -1,5 +1,6 @@
 ﻿using ECommerce.Api.ErrorHandling;
 using ECommerce.Api.HealthChecks;
+using ECommerce.Api.RateLimiting;
 using ECommerce.Application.Authentication;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Mapping;
@@ -93,6 +94,7 @@ builder.Services.AddControllers()
 
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddApiRateLimiting(builder.Configuration);
 
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 
@@ -458,6 +460,10 @@ app.UseStatusCodePages();
 app.UseHttpsRedirection();
 
 app.UseAuthentication();
+
+// Needs the authenticated user; runs before authorization so that requests
+// answered with 401 or 403 are counted too.
+app.UseRateLimiter();
 
 app.UseAuthorization();
 

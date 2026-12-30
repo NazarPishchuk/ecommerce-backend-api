@@ -1,6 +1,8 @@
-﻿using ECommerce.Application.DTOs.Authentication;
+﻿using ECommerce.Api.RateLimiting;
+using ECommerce.Application.DTOs.Authentication;
 using ECommerce.Application.Interfaces;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ECommerce.Api.Controllers;
 
@@ -9,6 +11,7 @@ namespace ECommerce.Api.Controllers;
 public sealed class AuthController(IAuthService authService) : ApiControllerBase
 {
     [HttpPost("register")]
+    [EnableRateLimiting(RateLimitPolicies.Register)]
     [ProducesResponseType(typeof(RegisterResponse), StatusCodes.Status201Created)]
     public async Task<ActionResult<RegisterResponse>> Register(RegisterRequest request, CancellationToken cancellationToken)
     {
@@ -25,6 +28,7 @@ public sealed class AuthController(IAuthService authService) : ApiControllerBase
     }
 
     [HttpPost("login")]
+    [EnableRateLimiting(RateLimitPolicies.Login)]
     public async Task<ActionResult<LoginResponse>> Login(LoginRequest request)
     {
         var result = await authService.LoginAsync(request);
@@ -51,6 +55,7 @@ public sealed class AuthController(IAuthService authService) : ApiControllerBase
     }
 
     [HttpPost("resend-confirmation-email")]
+    [EnableRateLimiting(RateLimitPolicies.ResendConfirmation)]
     public async Task<IActionResult> ResendConfirmationEmail(ResendConfirmationEmailRequest request, CancellationToken cancellationToken)
     {
         var result = await authService.ResendEmailAsync(request.Email, cancellationToken);
