@@ -139,12 +139,17 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
+      Database__ApplyMigrationsOnStartup: "true"
+      ConnectionStrings__FakePaymentProviderDbConnectionString: "Server=sqlserver,1433;Database=FakePaymentProviderDb;User Id=sa;Password=${SQLSERVER_SA_PASSWORD:?Set SQLSERVER_SA_PASSWORD in .env};Encrypt=True;TrustServerCertificate=True"
       FakePaymentProvider__PublicBaseUrl: ${PUBLIC_FAKE_PAYMENT_URL:-http://localhost:8082}
       FakePaymentProvider__PaymentServiceWebhookUrl: http://payment-service:8080/api/payments/webhook
       FakePaymentProvider__WebhookSecret: ${PAYMENT_WEBHOOK_SECRET:?Set PAYMENT_WEBHOOK_SECRET in .env}
       FakePaymentProvider__MerchantApiKey: ${FAKE_PROVIDER_API_KEY:?Set FAKE_PROVIDER_API_KEY in .env}
     ports:
       - "127.0.0.1:${FAKE_PAYMENT_PORT:-8082}:8080"
+    depends_on:
+      sqlserver:
+        condition: service_healthy
     restart: unless-stopped
 
   notification-service:
