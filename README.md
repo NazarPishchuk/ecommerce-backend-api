@@ -72,10 +72,29 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
   - `POST /api/auth/logout` ends only the session of this browser. It does not change the token version, so other visitors of a shared demo account stay signed in; the access token already issued expires by itself. Signing in with another account ends the browser's previous session.
   - The cookie needs the store and `/api` on one origin. CORS does not allow credentials.
 
+### Demo mode
+
+`DemoData:Enabled=true` (`DEMO_DATA_ENABLED` in Compose, off by default) creates demo accounts and a demo catalog at startup and lets visitors try every role with one click.
+
+| `account` | User | Roles |
+|---|---|---|
+| `customer` | `customer@demo.example` | `Customer` |
+| `techSeller` | `tech@demo.example` | `Customer`, `Seller` |
+| `fashionSeller` | `fashion@demo.example` | `Customer`, `Seller` |
+| `homeSeller` | `home@demo.example` | `Customer`, `Seller` |
+| `admin` | `admin@demo.example` | `Admin` |
+
+- `POST /api/auth/demo-login` with `{ "account": "techSeller" }` needs no password and otherwise answers like a successful login: same body, same cookie, and the browser's previous session ends. It shares the login rate limit and ignores a lockout, because anybody could lock a shared account. An unknown name is `400 Auth.UnknownDemoAccount`.
+- `GET /api/demo` returns `{ "enabled": true | false }`, so the store knows whether to show the demo buttons.
+- Missing accounts are added at every start; existing ones are never changed. An account is skipped with a warning if another user already has its email.
+- The customer and the sellers can also sign in with `DemoData:Password`. The demo admin gets a random password that is stored nowhere, so only the demo sign-in works.
+- **Anybody can be the demo admin**, who can do everything an administrator can, such as banning sellers or blocking products. Admin responses therefore mask the email and names of every user who is not a demo account (`n***@***`, `N***`), and searching by email or name finds demo accounts only. Searching by order id finds every order. The masking applies to every administrator, not only to the demo admin.
+- Outside demo mode `demo-login` is `404`, nothing is masked, and demo admin sessions from before the switch are refused.
+
 ### Authorization and roles
 
 - Roles `Customer`, `Seller`, `Admin` are seeded by EF Core seeding during migration.
-- `Customer` is assigned at registration. `Seller` is granted **self-service** by creating a seller profile (the response carries a fresh token). `Admin` is created by a development-only seeder from environment configuration.
+- `Customer` is assigned at registration. `Seller` is granted **self-service** by creating a seller profile (the response carries a fresh token). `Admin` is created by a development-only seeder from environment configuration; [demo mode](#demo-mode) adds a demo admin.
 - Authorization combines `[Authorize(Roles = ...)]` with ownership predicates inside queries (orders by user, products and seller orders by seller profile).
 
 ### Product catalog and categories
@@ -154,14 +173,14 @@ Refunds are partial, one per rejected seller order, and travel only over RabbitM
 
 - Category management, seller ban/unban/delete, product block/unblock, and read access to all products, orders, stores and users.
 - `GET /api/admin/products` is paged, newest first, and lists every product, also those the public catalog hides: inactive, blocked, without a seller, or of a banned seller. The optional filters `search` (name), `categoryId`, `sellerProfileId` and `status` can be combined. `status` is `active`, `inactive` or `blocked`; each product is in exactly one group, and a blocked product is only `blocked`. A banned seller's product keeps its status and has `isSellerBanned: true`. The details add the description.
-- `GET /api/admin/orders` takes the optional filters `status`, `paymentStatus` and `search` (the exact order id or part of the customer's email). The list and the details carry the customer's email and names; customer and seller responses do not change.
+- `GET /api/admin/orders` takes the optional filters `status`, `paymentStatus` and `search` (the exact order id or part of the customer's email; see [demo mode](#demo-mode) for its limits). The list and the details carry the customer's email and names; customer and seller responses do not change.
 - `GET /api/admin/sellerprofiles` also returns the owner's email and names and the number of products of each store.
 - `GET /api/admin/users` is paged, newest first, with `search` (email or name) and `sellerBanned`. It also finds a banned user whose store was deleted, who can then be unbanned by user id.
 - `GET /api/admin/dashboard?days=7|30|90` (default 30) covers the last UTC days including today:
   - `period`: gross revenue and number of paid orders by payment time (whatever was refunded later), the amount of the refunds that succeeded in the period, and a daily series that also contains days without sales. Amounts are in EUR, calculated from the order snapshots.
   - `current`: products by status, out-of-stock products, stores, banned sellers (also without a store), seller orders waiting for confirmation (of paid orders only), and pending and failed refunds.
 - An invalid filter returns `400` with a code such as `Products.InvalidStatus`, `Orders.InvalidPaymentStatus` or `Dashboard.InvalidDays`.
-- Emails and names in all admin responses come from one place, `IAdminUserDataReader`.
+- Emails and names in all admin responses come from one place, `IAdminUserDataReader`, which also masks them in [demo mode](#demo-mode). A user who no longer exists is shown as `unknown`.
 
 ---
 
@@ -316,7 +335,7 @@ cd ecommerce-backend-api
 | `PAYMENT_INTERNAL_API_KEY` | Shared key for internal requests from the main API to PaymentService (at least 32 characters) |
 | `FAKE_PROVIDER_API_KEY` | Merchant key PaymentService sends to FakePaymentProvider's API for session creation and refunds (at least 32 characters) |
 
-Optional variables with defaults: `JWT_ISSUER`, `JWT_AUDIENCE`, `API_PORT`, `PAYMENT_PORT`, `FAKE_PAYMENT_PORT`, `MAILPIT_UI_PORT`, `RABBITMQ_UI_PORT`, `SEQ_UI_PORT`, `PUBLIC_FAKE_PAYMENT_URL`, `PUBLIC_STOREFRONT_URL` (the store: the confirmation email links to it and the payment page sends the customer back to it, default `http://localhost:5173`; must be an absolute http(s) URL), and the `SMTP_*` group (see [Email and Payment Simulation](#email-and-payment-simulation)).
+Optional variables with defaults: `DEMO_DATA_ENABLED` and `DEMO_DATA_PASSWORD` (see [Demo mode](#demo-mode); the password is required when enabled), `JWT_ISSUER`, `JWT_AUDIENCE`, `API_PORT`, `PAYMENT_PORT`, `FAKE_PAYMENT_PORT`, `MAILPIT_UI_PORT`, `RABBITMQ_UI_PORT`, `SEQ_UI_PORT`, `PUBLIC_FAKE_PAYMENT_URL`, `PUBLIC_STOREFRONT_URL` (the store: the confirmation email links to it and the payment page sends the customer back to it, default `http://localhost:5173`; must be an absolute http(s) URL), and the `SMTP_*` group (see [Email and Payment Simulation](#email-and-payment-simulation)).
 
 Create your local `.env` from the template:
 
@@ -559,10 +578,12 @@ A request that fails model validation (missing or invalid fields, malformed JSON
 |---|---|---|
 | **Auth** | `POST /api/auth/register` | public |
 | | `POST /api/auth/login` | public |
+| | `POST /api/auth/demo-login` | public, demo mode only |
 | | `POST /api/auth/refresh`, `POST /api/auth/logout` | refresh token cookie |
 | | `GET /api/auth/me` | authenticated |
 | | `POST /api/auth/confirm-email` | public |
 | | `POST /api/auth/resend-confirmation-email` | public |
+| **Demo** | `GET /api/demo` | public |
 | **Categories** | `GET /api/categories`, `GET /api/categories/{id}` | public |
 | | `POST /api/categories`, `PUT /api/categories/{id}`, `DELETE /api/categories/{id}` | Admin |
 | **Products** | `GET /api/products`, `GET /api/products/{id}` | public |

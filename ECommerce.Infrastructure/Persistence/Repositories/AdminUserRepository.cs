@@ -6,7 +6,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ECommerce.Infrastructure.Persistence.Repositories;
 
-public class AdminUserRepository(ECommerceDbContext dbContext) : IAdminUserRepository
+public class AdminUserRepository(
+    ECommerceDbContext dbContext,
+    IDemoMode demoMode) : IAdminUserRepository
 {
     public Task<PagedResult<GetAdminUserDto>> GetPageAsync(
         AdminUserFilter filter,
@@ -17,9 +19,11 @@ public class AdminUserRepository(ECommerceDbContext dbContext) : IAdminUserRepos
 
         // The full name also covers the first and the last name.
         if (filter.Search is { } search)
-            query = query.Where(user =>
-                user.Email!.Contains(search) ||
-                (user.FirstName + " " + user.LastName).Contains(search));
+            query = query
+                .WherePersonalDataIsSearchable(demoMode)
+                .Where(user =>
+                    user.Email!.Contains(search) ||
+                    (user.FirstName + " " + user.LastName).Contains(search));
 
         if (filter.SellerBanned is { } sellerBanned)
             query = query.Where(user => user.IsSellerBanned == sellerBanned);

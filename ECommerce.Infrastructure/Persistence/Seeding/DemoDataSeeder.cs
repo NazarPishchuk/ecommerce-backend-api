@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using ECommerce.Application.Authorization;
 using ECommerce.Domain.Entities;
 using ECommerce.Infrastructure.Identity;
@@ -61,16 +62,22 @@ public sealed class DemoDataSeeder(
             LastName = account.LastName
         };
 
-        EnsureSucceeded(await userManager.CreateAsync(user, _password), account);
+        var password = account.IsAdmin ? CreateUnknownPassword() : _password;
 
-        string[] roles = account.Store is null
-            ? [AppRoles.Customer]
-            : [AppRoles.Customer, AppRoles.Seller];
+        EnsureSucceeded(await userManager.CreateAsync(user, password), account);
+
+        string[] roles = account switch
+        {
+            { IsAdmin: true } => [AppRoles.Admin],
+            { Store: null } => [AppRoles.Customer],
+            _ => [AppRoles.Customer, AppRoles.Seller]
+        };
 
         EnsureSucceeded(await userManager.AddToRolesAsync(user, roles), account);
 
         // Registration creates the cart too; the cart service requires one.
-        dbContext.Carts.Add(new Cart { UserId = user.Id });
+        if (roles.Contains(AppRoles.Customer))
+            dbContext.Carts.Add(new Cart { UserId = user.Id });
 
         if (account.Store is { } store)
         {
@@ -86,6 +93,13 @@ public sealed class DemoDataSeeder(
         await dbContext.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// A random password that is stored nowhere, so nobody can sign in with
+    /// it. The prefix satisfies the character rules of Identity.
+    /// </summary>
+    private static string CreateUnknownPassword() =>
+        "Aa1!" + RandomNumberGenerator.GetHexString(64);
 
     private static void EnsureSucceeded(IdentityResult result, DemoAccount account)
     {
