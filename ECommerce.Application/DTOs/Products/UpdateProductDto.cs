@@ -1,5 +1,6 @@
 ﻿using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
+using ECommerce.Application.Products;
 
 namespace ECommerce.Application.DTOs.Products;
 
@@ -19,7 +20,7 @@ public class UpdateProductDto
     [MaxLength(2000)]
     public string Description { get; set; } = null!;
 
-    [Range(0.01, double.MaxValue)]
+    [ProductPrice]
     public decimal Price { get; set; }
 
     [Range(1, int.MaxValue)]

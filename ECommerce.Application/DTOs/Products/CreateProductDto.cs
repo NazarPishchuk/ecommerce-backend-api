@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using ECommerce.Application.Products;
 
 namespace ECommerce.Application.DTOs.Products;
 
@@ -12,7 +13,7 @@ public class CreateProductDto
     [MaxLength(2000)]
     public string Description { get; set; } = null!;
 
-    [Range(0.01, double.MaxValue)]
+    [ProductPrice]
     public decimal Price { get; set; }
 
     [Range(0, int.MaxValue)]
