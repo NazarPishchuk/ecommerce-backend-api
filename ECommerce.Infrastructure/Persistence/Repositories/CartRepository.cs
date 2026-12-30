@@ -85,11 +85,13 @@ public class CartRepository(
         int quantity,
         CancellationToken cancellationToken)
     {
+        // Subtracting from the stock (never negative) cannot overflow int;
+        // adding the requested quantity to the cart quantity could.
         var affectedRows = await dbContext.CartItems
             .Where(x =>
                 x.CartId == cartId &&
                 x.ProductId == productId &&
-                x.Quantity + quantity <= x.Product.Quantity)
+                x.Quantity <= x.Product.Quantity - quantity)
             .ExecuteUpdateAsync(
                 setters => setters
                     .SetProperty(
