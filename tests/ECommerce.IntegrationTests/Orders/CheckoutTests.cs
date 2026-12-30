@@ -59,6 +59,35 @@ public sealed class CheckoutTests(SqlServerFixture sqlServer)
     }
 
     /// <summary>
+    /// The second seller is banned after the seller check, before any stock is
+    /// reserved. The first product (lower id) is reserved, then rolled back.
+    /// </summary>
+    [Fact]
+    public async Task Checkout_WithASellerBannedBeforeStockReservation_ChangesNothing()
+    {
+        var shop = await Host.SeedShopAsync(stock: 10, cartQuantity: 3);
+        var banned = await Host.SeedShopAsync(stock: 10);
+        Assert.True(shop.ProductId < banned.ProductId);
+        await AddToCartAsync(shop.CustomerId, banned.ProductId, 2);
+
+        var result = await CheckoutAsync(
+            shop.CustomerId,
+            nameof(ICartRepository.TryConsumeItemsAsync),
+            () => Host.SetSellerBannedAsync(banned.SellerId, true));
+
+        Assert.Equal("Order.CheckoutConflict", result.Error?.Code);
+        Assert.Equal(ErrorType.Conflict, result.Error!.Type);
+
+        Assert.False(await Host.QueryAsync(db => db.Orders
+            .AnyAsync(order => order.UserId == shop.CustomerId)));
+        Assert.Equal(
+            [(shop.ProductId, 3), (banned.ProductId, 2)],
+            await GetCartAsync(shop.CustomerId));
+        Assert.Equal(10, await Host.GetProductQuantityAsync(shop.ProductId));
+        Assert.Equal(10, await Host.GetProductQuantityAsync(banned.ProductId));
+    }
+
+    /// <summary>
     /// Checks out in its own scope; <paramref name="action"/> runs after the
     /// named cart repository method.
     /// </summary>

@@ -162,6 +162,10 @@ public class ProductRepository(
                 product.IsActive &&
                 !product.IsBlocked &&
                 product.SellerProfileId.HasValue &&
+                dbContext.Users.Any(
+                    user =>
+                        user.Id == product.SellerProfile!.UserId &&
+                        !user.IsSellerBanned) &&
                 product.Quantity >= quantity)
             .ExecuteUpdateAsync(
                 setters => setters.SetProperty(
