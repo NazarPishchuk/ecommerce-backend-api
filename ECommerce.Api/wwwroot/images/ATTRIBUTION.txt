@@ -1,0 +1,191 @@
+PRODUCT IMAGE ATTRIBUTION
+=========================
+
+The images in the products/ folder are modified versions of the photographs listed in sections 1 and 2,
+except for the AI-generated images listed in section 3.
+Product names in the demo catalog are fictional. Trademarks visible in the photographs belong to
+their owners, and no affiliation or endorsement is implied.
+
+1. AMAZON BERKELEY OBJECTS (ABO) DATASET
+----------------------------------------
+
+Credit for the images: Amazon.com
+Credit for building the dataset: Matthieu Guillaumin, Thomas Dideriksen, Kenan Deng, Himanshu Arora,
+Arnab Dhua, Xi (Brian) Zhang, Tomas Yago-Vicente (Amazon.com); Jasmine Collins, Shubham Goel,
+Jitendra Malik (UC Berkeley)
+Dataset: https://amazon-berkeley-objects.s3.amazonaws.com/index.html
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+products/aluminium-laptop-stand.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/77/77f82012.jpg
+  Listing: B06Y62TGP3, image 71ct7H1F41L
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/bamboo-cutting-board.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/c0/c0bba042.jpg
+  Listing: B01FGT3PRO, image 91JgOkOVAaL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/brown-leather-belt.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/0b/0b5ac493.jpg
+  Listing: B07PGB9BZZ, image 71SObolTZPL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/canvas-backpack.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/00/001e6f70.jpg
+  Listing: B07QPQBLD9, image 91eKOaRX8wL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/cast-iron-skillet.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/11/114a88df.jpg
+  Listing: B07VVNPS42, image 81HXsWrKrZL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/ceramic-dinnerware-set.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/84/84b79e6d.jpg
+  Listing: B07QB79FTP, image 81A8YPeQlRL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/ceramic-table-lamp.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/0c/0ce590f1.jpg
+  Listing: B073751DML, image 81tfiKij2tL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/classic-aviator-sunglasses.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/46/463123e8.jpg
+  Listing: B0764F255G, image 61MfcqfMcDL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/compact-wireless-earbuds.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/11/11917c3b.jpg
+  Listing: B08HM8B3NB, image 61t5vG8pBHL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/cork-footbed-sandals.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/32/32eb57a1.jpg
+  Listing: B07W1WTR11, image 71-kB9RHEfL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/five-tier-oak-bookshelf.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/c8/c8c22286.jpg
+  Listing: B072LXGNPX, image 615nehg0e3L
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/handwoven-jute-rug.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/88/88f8f77c.jpg
+  Listing: B07121ZVX4, image A1nvxukqUYL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/lightweight-running-shoes.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/d4/d4c16958.jpg
+  Listing: B07VCK2ZJ9, image 81cAZ7ZIbtL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/portable-bluetooth-speaker.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/f9/f9449a9f.jpg
+  Listing: B011W7IA42, image 71-hQrO3DRL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/ribbed-wool-beanie.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/09/097d650f.jpg
+  Listing: B07DHY2SXB, image 91LvwdaNlLL
+  Changes: One beanie isolated from a photo of a two-pack. Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/robot-vacuum-cleaner.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/6f/6f64ffd0.jpg
+  Listing: B089DLH5H3, image 71lJwrbR+0L
+  Changes: Remote control removed. Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/round-wall-mirror.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/5d/5df025b6.jpg
+  Listing: B07HSLQYF1, image 81ughCYYUfL
+  Changes: One mirror isolated from a photo of a set of three. Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/scented-soy-candle.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/27/27e51719.jpg
+  Listing: B081F7KBCL, image 61g7a-D71aL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/smartwatch-with-silicone-band.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/2e/2eaff3ec.jpg
+  Listing: B0837CS6JL, image 51JRjpoLZqL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/solid-oak-coffee-table.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/ca/ca950602.jpg
+  Listing: B07K7LVGHH, image 51DCWdJP8mL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/suede-chelsea-boots.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/9d/9db1b6c8.jpg
+  Listing: B073S3ZPXN, image 71yJYNv1p1L
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/three-seat-fabric-sofa.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/d1/d1b78cdb.jpg
+  Listing: B07B4G5QDB, image 91i6JdAHvuL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/velvet-accent-armchair.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/ff/ff78c30a.jpg
+  Listing: B082VLYP6B, image 71dxIxmt6+L
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/waterproof-rain-jacket.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/b3/b3e79485.jpg
+  Listing: B07FJX61ML, image 715RYEPtKgL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/white-leather-sneakers.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/05/052465a6.jpg
+  Listing: B07X9RJL9L, image 61YBhxtDneL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/wireless-ergonomic-mouse.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/e1/e18bf272.jpg
+  Listing: B08HK42Q3B, image 71xyriLFbnL
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/wireless-over-ear-headphones.webp
+  Source:  https://amazon-berkeley-objects.s3.amazonaws.com/images/original/e3/e3e4cc9a.jpg
+  Listing: B01JAFFL4A, image 71rYEgpka2L
+  Changes: Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+2. OTHER SOURCES
+----------------
+
+products/smart-video-doorbell.webp
+  Title:   Ring Doorbell
+  Author:  slgckgc (SharonLChapman)
+  Source:  https://commons.wikimedia.org/wiki/File:Ring_Doorbell_(49198898206).jpg
+  License: Creative Commons Attribution 2.0 Generic (CC BY 2.0)
+           https://creativecommons.org/licenses/by/2.0/
+  Changes: Background removed. Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/belt-drive-turntable.webp
+  Title:   Philips 202 Belddrive tt
+  Author:  Pabo5
+  Source:  https://www.flickr.com/photos/55001154@N03/54162220943
+  License: Public Domain Mark 1.0
+           https://creativecommons.org/publicdomain/mark/1.0/
+  Changes: Background removed. Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+products/27-inch-4k-monitor.webp
+  Title:   Black Flat Screen Computer Monitor and Black Computer Keyboard on Top of White Table
+  Author:  Sanni Sahil
+  Source:  https://www.pexels.com/photo/black-flat-screen-computer-monitor-and-black-computer-keyboard-on-top-of-white-table-2565919/
+  License: Pexels License, https://www.pexels.com/license/
+  Changes: Background removed. Cropped, resized, centred on a white 1000x1000 canvas and converted to WebP.
+
+3. AI-GENERATED IMAGES
+----------------------
+
+These images were generated with AI for this demo catalog. They are not photographs of real products.
+
+products/mechanical-keyboard.webp
+products/merino-wool-sweater.webp
+products/organic-cotton-t-shirt.webp
+products/pour-over-coffee-maker.webp
+products/slim-fit-denim-jeans.webp
+products/smart-led-bulb.webp
