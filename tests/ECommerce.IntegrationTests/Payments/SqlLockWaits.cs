@@ -62,6 +62,36 @@ public static class SqlLockWaits
         throw new InvalidOperationException("Unreachable.");
     }
 
+    /// <summary>
+    /// Waits until at least <paramref name="count"/> requests in the
+    /// connection's database wait for a lock. Fails after 10 seconds.
+    /// </summary>
+    public static async Task WaitForWaitersAsync(string connectionString, int count)
+    {
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+
+        await using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT COUNT(*) FROM sys.dm_exec_requests " +
+            "WHERE database_id = DB_ID() AND wait_type LIKE 'LCK[_]M[_]%'";
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        var waiting = 0;
+
+        while (DateTime.UtcNow < deadline)
+        {
+            waiting = (int)(await command.ExecuteScalarAsync())!;
+
+            if (waiting >= count)
+                return;
+
+            await Task.Delay(25);
+        }
+
+        Assert.Fail($"Only {waiting} of {count} requests are waiting for a lock.");
+    }
+
     /// <summary>Whether the session has an open transaction now.</summary>
     public static async Task<bool> HasOpenTransactionAsync(string connectionString, int sessionId)
     {

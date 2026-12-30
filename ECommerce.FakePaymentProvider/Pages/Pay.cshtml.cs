@@ -15,9 +15,11 @@ public class PayModel(
 
     public string? ErrorMessage { get; private set; }
 
-    public IActionResult OnGet(string id)
+    public async Task<IActionResult> OnGetAsync(
+        string id,
+        CancellationToken cancellationToken)
     {
-        if (!LoadSession(id))
+        if (!await LoadSessionAsync(id, cancellationToken))
             return NotFound();
 
         return Page();
@@ -37,20 +39,20 @@ public class PayModel(
         return CompleteAsync(id, false, cancellationToken);
     }
 
-    public Task<IActionResult> OnPostRetryWebhookAsync(
+    public async Task<IActionResult> OnPostRetryWebhookAsync(
         string id,
         CancellationToken cancellationToken)
     {
-        if (!LoadSession(id))
-            return Task.FromResult<IActionResult>(NotFound());
+        if (!await LoadSessionAsync(id, cancellationToken))
+            return NotFound();
 
         if (PaymentSession.Status == FakePaymentStatus.Pending)
-            return Task.FromResult<IActionResult>(BadRequest());
+            return BadRequest();
 
         var succeeded =
             PaymentSession.Status == FakePaymentStatus.Succeeded;
 
-        return CompleteAsync(id, succeeded, cancellationToken);
+        return await CompleteAsync(id, succeeded, cancellationToken);
     }
 
     private async Task<IActionResult> CompleteAsync(
@@ -77,7 +79,8 @@ public class PayModel(
                     or SessionCompletionResult.AlreadyCompleted =>
                     RedirectToPage("/Pay", new { id }),
 
-                SessionCompletionResult.Expired => ShowExpired(id),
+                SessionCompletionResult.Expired =>
+                    await ShowExpiredAsync(id, cancellationToken),
 
                 _ => throw new InvalidOperationException(
                     "Unknown session completion result.")
@@ -90,7 +93,7 @@ public class PayModel(
                 "Webhook delivery failed for session {SessionId}.",
                 id);
 
-            return ShowDeliveryError(id);
+            return await ShowDeliveryErrorAsync(id, cancellationToken);
         }
         catch (OperationCanceledException exception)
             when (!cancellationToken.IsCancellationRequested)
@@ -100,13 +103,15 @@ public class PayModel(
                 "Webhook delivery timed out for session {SessionId}.",
                 id);
 
-            return ShowDeliveryError(id);
+            return await ShowDeliveryErrorAsync(id, cancellationToken);
         }
     }
 
-    private IActionResult ShowExpired(string id)
+    private async Task<IActionResult> ShowExpiredAsync(
+        string id,
+        CancellationToken cancellationToken)
     {
-        if (!LoadSession(id))
+        if (!await LoadSessionAsync(id, cancellationToken))
             return NotFound();
 
         ErrorMessage =
@@ -118,9 +123,11 @@ public class PayModel(
         return Page();
     }
 
-    private IActionResult ShowDeliveryError(string id)
+    private async Task<IActionResult> ShowDeliveryErrorAsync(
+        string id,
+        CancellationToken cancellationToken)
     {
-        if (!LoadSession(id))
+        if (!await LoadSessionAsync(id, cancellationToken))
             return NotFound();
 
         ErrorMessage =
@@ -133,9 +140,13 @@ public class PayModel(
         return Page();
     }
 
-    private bool LoadSession(string id)
+    private async Task<bool> LoadSessionAsync(
+        string id,
+        CancellationToken cancellationToken)
     {
-        var session = paymentSessionService.GetSession(id);
+        var session = await paymentSessionService.GetSessionAsync(
+            id,
+            cancellationToken);
 
         if (session is null)
             return false;

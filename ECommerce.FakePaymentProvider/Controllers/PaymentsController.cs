@@ -11,10 +11,13 @@ public class PaymentsController(
     IPaymentSessionService paymentSessionService) : ControllerBase
 {
     [HttpPost]
-    public ActionResult<CreatePaymentSessionResultDto> CreatePayment(
-        [FromBody] CreatePaymentSessionDto dto)
+    public async Task<ActionResult<CreatePaymentSessionResultDto>> CreatePayment(
+        [FromBody] CreatePaymentSessionDto dto,
+        CancellationToken cancellationToken)
     {
-        var result = paymentSessionService.CreateSession(dto);
+        var result = await paymentSessionService.CreateSessionAsync(
+            dto,
+            cancellationToken);
 
         return result.Status switch
         {

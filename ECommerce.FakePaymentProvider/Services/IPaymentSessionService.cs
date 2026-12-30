@@ -5,10 +5,13 @@ namespace ECommerce.FakePaymentProvider.Services;
 
 public interface IPaymentSessionService
 {
-    CreatePaymentSessionResult CreateSession(
-        CreatePaymentSessionDto dto);
+    Task<CreatePaymentSessionResult> CreateSessionAsync(
+        CreatePaymentSessionDto dto,
+        CancellationToken cancellationToken);
 
-    GetPaymentSessionDto? GetSession(string id);
+    Task<GetPaymentSessionDto?> GetSessionAsync(
+        string id,
+        CancellationToken cancellationToken);
 
     Task<SessionCompletionResult> CompleteSessionAsync(
         string id,

@@ -15,15 +15,17 @@ namespace ECommerce.FakePaymentProvider.Controllers;
 public class RefundsController(IPaymentSessionStore sessionStore) : ControllerBase
 {
     [HttpPost]
-    public ActionResult<RefundResultDto> CreateRefund(
+    public async Task<ActionResult<RefundResultDto>> CreateRefund(
         string providerPaymentId,
-        [FromBody] CreateRefundDto dto)
+        [FromBody] CreateRefundDto dto,
+        CancellationToken cancellationToken)
     {
-        var outcome = sessionStore.RequestRefund(
+        var outcome = await sessionStore.RequestRefundAsync(
             providerPaymentId,
             dto.RefundId,
             dto.Amount,
-            dto.Currency.ToUpperInvariant());
+            dto.Currency.ToUpperInvariant(),
+            cancellationToken);
 
         return outcome.Status switch
         {

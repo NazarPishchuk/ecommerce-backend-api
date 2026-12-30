@@ -6,22 +6,23 @@ namespace ECommerce.FakePaymentProvider.Services;
 public class PaymentSessionService(
     IPaymentSessionStore sessionStore,
     IPaymentWebhookSender webhookSender,
-    IConfiguration configuration,
-    TimeProvider timeProvider) : IPaymentSessionService
+    IConfiguration configuration) : IPaymentSessionService
 {
-    public CreatePaymentSessionResult CreateSession(
-        CreatePaymentSessionDto dto)
+    public async Task<CreatePaymentSessionResult> CreateSessionAsync(
+        CreatePaymentSessionDto dto,
+        CancellationToken cancellationToken)
     {
         var baseUrl =
             configuration["FakePaymentProvider:PublicBaseUrl"]
             ?? throw new InvalidOperationException(
                 "PublicBaseUrl is not configured.");
 
-        var creation = sessionStore.GetOrCreate(
+        var creation = await sessionStore.GetOrCreateAsync(
             dto.PaymentId,
             dto.Amount,
             dto.Currency.ToUpperInvariant(),
-            dto.ExpiresAtUtc);
+            dto.ExpiresAtUtc,
+            cancellationToken);
 
         if (creation.Session is null)
             return new CreatePaymentSessionResult(creation.Status, null);
@@ -36,9 +37,11 @@ public class PaymentSessionService(
                 paymentUrl));
     }
 
-    public GetPaymentSessionDto? GetSession(string id)
+    public async Task<GetPaymentSessionDto?> GetSessionAsync(
+        string id,
+        CancellationToken cancellationToken)
     {
-        var session = sessionStore.GetById(id);
+        var session = await sessionStore.GetByIdAsync(id, cancellationToken);
 
         if (session is null)
             return null;
@@ -53,61 +56,28 @@ public class PaymentSessionService(
 
     /// <summary>
     /// Completes a pending session and reports its terminal status to the
-    /// merchant. The status and the deadline are checked under the session
-    /// lock: a successful payment at or after the deadline fails the session
-    /// instead. A terminal session never changes; repeating the call resends
-    /// its result (also after the deadline).
+    /// merchant. The store commits the outcome first, so no transaction is
+    /// open during the webhook call and a failed delivery cannot undo it. A
+    /// terminal session never changes; repeating the call resends its result
+    /// (also after the deadline).
     /// </summary>
     public async Task<SessionCompletionResult> CompleteSessionAsync(
         string id,
         bool succeeded,
         CancellationToken cancellationToken)
     {
-        var session = sessionStore.GetById(id);
-
-        if (session is null)
-            return SessionCompletionResult.NotFound;
-
-        var targetStatus = succeeded
-            ? FakePaymentStatus.Succeeded
-            : FakePaymentStatus.Failed;
-
-        SessionCompletionResult result;
-
-        lock (session)
-        {
-            if (session.Status != FakePaymentStatus.Pending)
-            {
-                if (session.Status != targetStatus)
-                    return SessionCompletionResult.Conflict;
-
-                result = SessionCompletionResult.AlreadyCompleted;
-            }
-            else
-            {
-                var now = timeProvider.GetUtcNow();
-
-                if (succeeded && now >= session.ExpiresAtUtc)
-                {
-                    session.Status = FakePaymentStatus.Failed;
-                    result = SessionCompletionResult.Expired;
-                }
-                else
-                {
-                    session.Status = targetStatus;
-
-                    if (succeeded)
-                        session.PaidAt = now.UtcDateTime;
-
-                    result = SessionCompletionResult.Completed;
-                }
-            }
-        }
-
-        await webhookSender.SendAsync(
-            session,
+        var completion = await sessionStore.CompleteAsync(
+            id,
+            succeeded,
             cancellationToken);
 
-        return result;
+        if (completion.Session is not null)
+        {
+            await webhookSender.SendAsync(
+                completion.Session,
+                cancellationToken);
+        }
+
+        return completion.Result;
     }
 }

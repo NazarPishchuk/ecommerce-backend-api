@@ -1,4 +1,4 @@
-﻿using ECommerce.FakePaymentProvider.Entities;
+using ECommerce.FakePaymentProvider.Entities;
 
 public interface IPaymentSessionStore
 {
@@ -7,13 +7,27 @@ public interface IPaymentSessionStore
     /// An existing session is returned as it is, even after its deadline;
     /// a new one is created only before <paramref name="expiresAtUtc"/>.
     /// </summary>
-    SessionCreation GetOrCreate(
+    Task<SessionCreation> GetOrCreateAsync(
         Guid paymentId,
         decimal amount,
         string currency,
-        DateTimeOffset expiresAtUtc);
+        DateTimeOffset expiresAtUtc,
+        CancellationToken cancellationToken);
 
-    PaymentSession? GetById(string id);
+    Task<PaymentSession?> GetByIdAsync(
+        string id,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Moves a pending session to its terminal status and commits it. A
+    /// successful payment at or after the deadline fails the session instead.
+    /// A terminal session never changes. The returned session is the
+    /// committed state; no transaction is open when this method returns.
+    /// </summary>
+    Task<SessionCompletion> CompleteAsync(
+        string id,
+        bool succeeded,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// Refunds <paramref name="amount"/> of the succeeded session
@@ -21,12 +35,10 @@ public interface IPaymentSessionStore
     /// <paramref name="refundId"/>. The refund is decided at once and stored
     /// as succeeded or failed; a repeated request returns it unchanged.
     /// </summary>
-    RefundRequestOutcome RequestRefund(
+    Task<RefundRequestOutcome> RequestRefundAsync(
         string providerPaymentId,
         Guid refundId,
         decimal amount,
-        string currency);
-
-    /// <summary>All refunds stored for a session, in creation order.</summary>
-    IReadOnlyList<ProviderRefund> GetRefunds(string providerPaymentId);
+        string currency,
+        CancellationToken cancellationToken);
 }

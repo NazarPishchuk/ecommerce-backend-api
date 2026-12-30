@@ -40,6 +40,7 @@ public sealed class PaymentChainTests(SqlServerFixture sqlServer) : IAsyncLifeti
     public async Task InitializeAsync()
     {
         _provider = new FakePaymentProviderFactory(
+            sqlServer.CreateConnectionString("PaymentChainProvider"),
             _providerClock,
             () => new FaultyHandler(_webhookFaults)
             {
@@ -121,7 +122,7 @@ public sealed class PaymentChainTests(SqlServerFixture sqlServer) : IAsyncLifeti
 
         Assert.True(result.IsSuccess, result.Error?.Code);
         var payment = await ReadPaymentAsync(result.Value!.PaymentId);
-        var session = _provider.Store.GetById(payment.ProviderPaymentId!)!;
+        var session = await _provider.Database.ReadSessionAsync(payment.ProviderPaymentId!);
 
         Assert.Equal(deadline, payment.ExpiresAtUtc);
         Assert.Equal(deadline, session.ExpiresAtUtc);
@@ -155,9 +156,7 @@ public sealed class PaymentChainTests(SqlServerFixture sqlServer) : IAsyncLifeti
         Assert.Empty(await ReadOutboxAsync(payment.Id));
 
         // The provider holds no session for the payment.
-        Assert.Equal(
-            SessionCreationStatus.Expired,
-            _provider.Store.GetOrCreate(payment.Id, payment.Amount, payment.Currency, deadline).Status);
+        Assert.Equal(0, await _provider.Database.CountSessionsAsync(payment.Id));
     }
 
     [Fact]
@@ -199,7 +198,7 @@ public sealed class PaymentChainTests(SqlServerFixture sqlServer) : IAsyncLifeti
         _webhookFaults.FailNext(1);
         await Assert.ThrowsAsync<HttpRequestException>(() => CompleteAsync(sessionId, succeeded: true));
 
-        Assert.Equal(FakePaymentStatus.Succeeded, _provider.Store.GetById(sessionId)!.Status);
+        Assert.Equal(FakePaymentStatus.Succeeded, (await _provider.Database.ReadSessionAsync(sessionId)).Status);
         Assert.Equal(PaymentStatus.Pending, (await ReadPaymentAsync(payment.Id)).Status);
 
         // The retry button resends the stored success, also after the deadline.
@@ -224,7 +223,7 @@ public sealed class PaymentChainTests(SqlServerFixture sqlServer) : IAsyncLifeti
 
         Assert.IsType<PaymentGatewayResult.AttemptSucceeded>(repeat);
         Assert.Equal(PaymentStatus.Succeeded, (await ReadPaymentAsync(payment.Id)).Status);
-        Assert.Equal(FakePaymentStatus.Succeeded, _provider.Store.GetById(sessionId)!.Status);
+        Assert.Equal(FakePaymentStatus.Succeeded, (await _provider.Database.ReadSessionAsync(sessionId)).Status);
     }
 
     private sealed class WebhookFaults
