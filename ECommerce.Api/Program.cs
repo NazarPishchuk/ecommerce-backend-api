@@ -1,4 +1,5 @@
-﻿using ECommerce.Api.ErrorHandling;
+﻿using ECommerce.Api.Cors;
+using ECommerce.Api.ErrorHandling;
 using ECommerce.Api.HealthChecks;
 using ECommerce.Api.RateLimiting;
 using ECommerce.Application.Authentication;
@@ -94,6 +95,7 @@ builder.Services.AddControllers()
 
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddApiCors(builder.Configuration);
 builder.Services.AddApiRateLimiting(builder.Configuration);
 
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
@@ -458,6 +460,10 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 
 app.UseHttpsRedirection();
+
+// Answers preflight requests itself, so they need no token and use no rate
+// limiting permits. Runs first so that 401, 403 and 429 get CORS headers too.
+app.UseCors(CorsExtensions.FrontendPolicy);
 
 app.UseAuthentication();
 
