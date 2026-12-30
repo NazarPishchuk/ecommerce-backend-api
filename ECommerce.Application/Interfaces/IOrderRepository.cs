@@ -150,8 +150,12 @@ public interface IOrderRepository
         int orderId,
         CancellationToken cancellationToken);
 
-    /// <summary>A page of all orders, newest first.</summary>
+    /// <summary>
+    /// A page of all orders, newest first. The items carry no customer email
+    /// or names: those come from <see cref="IAdminUserDataReader"/>.
+    /// </summary>
     Task<PagedResult<GetAdminOrderListDto>> GetAllAsync(
+        AdminOrderFilter filter,
         PageRequest page,
         CancellationToken cancellationToken);
 

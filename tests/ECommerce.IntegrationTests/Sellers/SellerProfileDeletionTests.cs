@@ -1,8 +1,11 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Reflection;
 using ECommerce.Api.Controllers;
 using ECommerce.Application.Authorization;
+using ECommerce.Application.Common;
 using ECommerce.Application.DTOs.Sellers;
+using ECommerce.Application.DTOs.Users;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Results;
 using ECommerce.Domain.Constants;
@@ -201,6 +204,33 @@ public sealed class SellerProfileDeletionTests(SqlServerFixture sqlServer)
         var created = await CreateStoreAsync(seller);
         Assert.True(created.IsSuccess, created.Error?.Message);
         Assert.Equal("Customer+Seller", (await GetStateAsync(seller)).Roles);
+    }
+
+    [Fact]
+    public async Task AdminUserList_FindsABannedUserWithoutAStore()
+    {
+        var seller = await SeedSellerAsync(AppRoles.Customer, AppRoles.Seller);
+        AssertSuccess(await BanAsync(seller));
+        AssertSuccess(await DeleteAsync(seller));
+        var email = await Host.QueryAsync(db => db.Users
+            .Where(user => user.Id == seller.UserId)
+            .Select(user => user.Email)
+            .SingleAsync());
+
+        using var admin = Api.CreateClientFor(seller.Shop.CustomerId, AppRoles.Admin);
+
+        async Task<PagedResult<GetAdminUserDto>> ListAsync(bool sellerBanned) =>
+            (await admin.GetFromJsonAsync<PagedResult<GetAdminUserDto>>(
+                $"/api/admin/users?search={email}&sellerBanned={sellerBanned}"))!;
+
+        var user = Assert.Single((await ListAsync(sellerBanned: true)).Items);
+        Assert.Equal(seller.UserId, user.Id);
+        Assert.Equal(email, user.Email);
+        Assert.Equal([AppRoles.Customer], user.Roles);
+        Assert.True(user.IsSellerBanned);
+        Assert.Null(user.SellerProfileId);
+
+        Assert.Empty((await ListAsync(sellerBanned: false)).Items);
     }
 
     [Fact]

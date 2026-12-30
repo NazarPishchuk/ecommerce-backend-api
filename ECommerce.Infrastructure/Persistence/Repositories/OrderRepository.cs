@@ -375,11 +375,30 @@ public class OrderRepository(
     }
 
     public Task<PagedResult<GetAdminOrderListDto>> GetAllAsync(
+        AdminOrderFilter filter,
         PageRequest page,
         CancellationToken cancellationToken)
     {
-        return dbContext.Orders
-            .AsNoTracking()
+        var query = dbContext.Orders.AsNoTracking();
+
+        if (filter.Status is { } status)
+            query = query.Where(x => x.Status == status);
+
+        if (filter.PaymentStatus is { } paymentStatus)
+            query = query.Where(x => x.PaymentStatus == paymentStatus);
+
+        if (filter.EmailSearch is { } search)
+        {
+            var orderId = filter.OrderId;
+
+            query = query.Where(x =>
+                x.Id == orderId ||
+                dbContext.Users.Any(user =>
+                    user.Id == x.UserId &&
+                    user.Email!.Contains(search)));
+        }
+
+        return query
             .OrderByDescending(x => x.CreatedAt)
             .ThenByDescending(x => x.Id)
             .ProjectTo<GetAdminOrderListDto>(mapperConfiguration)

@@ -1,4 +1,5 @@
-﻿using AutoMapper;
+﻿using System.Globalization;
+using AutoMapper;
 using ECommerce.Application.Common;
 using ECommerce.Application.DTOs.Common;
 using ECommerce.Application.DTOs.Orders.Admin;
@@ -23,7 +24,8 @@ public class OrderService(
     IOutboxWriter outboxWriter,
     IMapper mapper,
     TimeProvider timeProvider,
-    OrderReservationOptions reservationOptions) : IOrderService
+    OrderReservationOptions reservationOptions,
+    IAdminUserDataReader userDataReader) : IOrderService
 {
     public async Task<Result<GetOrderDto>> CheckoutAsync(
         string userId,
@@ -607,7 +609,7 @@ public class OrderService(
     }
 
     public async Task<Result<PagedResult<GetAdminOrderListDto>>> GetAllForAdminAsync(
-        PageQuery query,
+        GetAdminOrdersQuery query,
         CancellationToken cancellationToken)
     {
         var page = PageRequest.Create(query.Page, query.PageSize);
@@ -617,11 +619,90 @@ public class OrderService(
             return Result<PagedResult<GetAdminOrderListDto>>.Failure(page.Error!);
         }
 
+        var filter = CreateAdminFilter(query);
+
+        if (filter.IsFailure)
+        {
+            return Result<PagedResult<GetAdminOrderListDto>>.Failure(filter.Error!);
+        }
+
         var orders = await orderRepository.GetAllAsync(
+            filter.Value!,
             page.Value!,
             cancellationToken);
 
+        var customers = await userDataReader.GetByUserIdsAsync(
+            orders.Items.Select(order => order.UserId),
+            cancellationToken);
+
+        foreach (var order in orders.Items)
+        {
+            var customer = customers[order.UserId];
+
+            order.CustomerEmail = customer.Email;
+            order.CustomerFirstName = customer.FirstName;
+            order.CustomerLastName = customer.LastName;
+        }
+
         return Result<PagedResult<GetAdminOrderListDto>>.Success(orders);
+    }
+
+    private static Result<AdminOrderFilter> CreateAdminFilter(GetAdminOrdersQuery query)
+    {
+        static Result<AdminOrderFilter> Invalid(string code, string message) =>
+            Result<AdminOrderFilter>.Failure(
+                new Error(code, ErrorType.Validation, message));
+
+        OrderStatus? status = null;
+
+        if (query.Status is not null)
+        {
+            if (!EnumNames.TryParse<OrderStatus>(query.Status, out var parsed))
+            {
+                return Invalid(
+                    "Orders.InvalidStatus",
+                    $"Status must be one of: {EnumNames.List<OrderStatus>()}.");
+            }
+
+            status = parsed;
+        }
+
+        OrderPaymentStatus? paymentStatus = null;
+
+        if (query.PaymentStatus is not null)
+        {
+            if (!EnumNames.TryParse<OrderPaymentStatus>(query.PaymentStatus, out var parsed))
+            {
+                return Invalid(
+                    "Orders.InvalidPaymentStatus",
+                    $"Payment status must be one of: {EnumNames.List<OrderPaymentStatus>()}.");
+            }
+
+            paymentStatus = parsed;
+        }
+
+        var search = string.IsNullOrWhiteSpace(query.Search)
+            ? null
+            : query.Search.Trim();
+
+        if (search?.Length > AdminOrderFilter.MaxSearchLength)
+        {
+            return Invalid(
+                "Orders.InvalidSearch",
+                $"Search must be at most {AdminOrderFilter.MaxSearchLength} characters.");
+        }
+
+        // Digits only: no sign, spaces or separators.
+        int? orderId = int.TryParse(
+            search,
+            NumberStyles.None,
+            CultureInfo.InvariantCulture,
+            out var id)
+                ? id
+                : null;
+
+        return Result<AdminOrderFilter>.Success(
+            new AdminOrderFilter(status, paymentStatus, search, orderId));
     }
 
     public async Task<Result<GetAdminOrderDto>> GetByIdForAdminAsync(
@@ -641,6 +722,14 @@ public class OrderService(
         }
 
         var dto = mapper.Map<GetAdminOrderDto>(order);
+
+        var customer = (await userDataReader.GetByUserIdsAsync(
+            [order.UserId],
+            cancellationToken))[order.UserId];
+
+        dto.CustomerEmail = customer.Email;
+        dto.CustomerFirstName = customer.FirstName;
+        dto.CustomerLastName = customer.LastName;
 
         return Result<GetAdminOrderDto>.Success(dto);
     }

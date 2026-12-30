@@ -13,7 +13,8 @@ public class SellerProfileService(ISellerProfileRepository sellerProfileReposito
                                   IIdentityService identityService,
                                   IUnitOfWork unitOfWork,
                                   IProductRepository productRepository,
-                                  IAuthService authService) : ISellerProfileService
+                                  IAuthService authService,
+                                  IAdminUserDataReader userDataReader) : ISellerProfileService
 {
     public async Task<Result<CreateSellerProfileResponse>> CreateSellerProfileAsync(
         string userId, 
@@ -464,6 +465,19 @@ public class SellerProfileService(ISellerProfileRepository sellerProfileReposito
         var sellerProfiles =
             await sellerProfileRepository.GetAllForAdminAsync(
                 cancellationToken);
+
+        var owners = await userDataReader.GetByUserIdsAsync(
+            sellerProfiles.Select(sellerProfile => sellerProfile.UserId),
+            cancellationToken);
+
+        foreach (var sellerProfile in sellerProfiles)
+        {
+            var owner = owners[sellerProfile.UserId];
+
+            sellerProfile.OwnerEmail = owner.Email;
+            sellerProfile.OwnerFirstName = owner.FirstName;
+            sellerProfile.OwnerLastName = owner.LastName;
+        }
 
         return Result<IReadOnlyList<GetAdminSellerProfileDto>>.Success(
             sellerProfiles);

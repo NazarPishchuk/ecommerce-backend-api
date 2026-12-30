@@ -20,6 +20,10 @@ public sealed class RoleAuthorizationTests(RoleAuthorizationTests.StubbedApi api
 {
     [Theory]
     [InlineData("GET", "/api/admin/orders")]
+    [InlineData("GET", "/api/admin/products")]
+    [InlineData("GET", "/api/admin/products/1")]
+    [InlineData("GET", "/api/admin/users")]
+    [InlineData("GET", "/api/admin/dashboard")]
     [InlineData("PATCH", "/api/admin/sellerprofiles/1/ban")]
     [InlineData("PATCH", "/api/products/1/block")]
     [InlineData("PATCH", "/api/products/1/unblock")]

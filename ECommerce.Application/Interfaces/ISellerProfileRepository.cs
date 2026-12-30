@@ -21,6 +21,10 @@ public interface ISellerProfileRepository
         int sellerProfileId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// All stores. They carry no owner email or names: those come from
+    /// <see cref="IAdminUserDataReader"/>.
+    /// </summary>
     Task<IReadOnlyList<GetAdminSellerProfileDto>> GetAllForAdminAsync(
         CancellationToken cancellationToken);
 

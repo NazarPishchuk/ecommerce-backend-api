@@ -244,6 +244,16 @@ builder.Services.AddScoped<IOrderRepository, OrderRepository>();
 
 builder.Services.AddScoped<IOrderService, OrderService>();
 
+builder.Services.AddScoped<IAdminUserDataReader, AdminUserDataReader>();
+
+builder.Services.AddScoped<IAdminUserRepository, AdminUserRepository>();
+
+builder.Services.AddScoped<IAdminUserService, AdminUserService>();
+
+builder.Services.AddScoped<IDashboardRepository, DashboardRepository>();
+
+builder.Services.AddScoped<IDashboardService, DashboardService>();
+
 builder.Services.AddSingleton(TimeProvider.System);
 
 var orderReservationOptions = builder.Configuration

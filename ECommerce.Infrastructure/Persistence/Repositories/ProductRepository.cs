@@ -65,6 +65,48 @@ public class ProductRepository(
             .ToPagedResultAsync(page, cancellationToken);
     }
 
+    public Task<PagedResult<GetAdminProductListDto>> GetAdminPageAsync(
+        AdminProductFilter filter,
+        PageRequest page,
+        CancellationToken cancellationToken)
+    {
+        var query = dbContext.Products.AsNoTracking();
+
+        if (filter.Search is { } search)
+            query = query.Where(x => x.Name.Contains(search));
+
+        if (filter.CategoryId is { } categoryId)
+            query = query.Where(x => x.CategoryId == categoryId);
+
+        if (filter.SellerProfileId is { } sellerProfileId)
+            query = query.Where(x => x.SellerProfileId == sellerProfileId);
+
+        if (filter.Status is { } status)
+            query = query.Where(ProductStatusExpressions.Has(status));
+
+        return ProjectForAdmin<GetAdminProductListDto>(query.OrderByDescending(x => x.Id))
+            .ToPagedResultAsync(page, cancellationToken);
+    }
+
+    public Task<GetAdminProductDto?> GetAdminByIdAsync(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        return ProjectForAdmin<GetAdminProductDto>(
+                dbContext.Products.AsNoTracking().Where(x => x.Id == id))
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    /// <summary>Passes the banned users to the mapping, as a subquery.</summary>
+    private IQueryable<TDto> ProjectForAdmin<TDto>(IQueryable<Product> products)
+    {
+        var bannedUserIds = dbContext.Users
+            .Where(user => user.IsSellerBanned)
+            .Select(user => user.Id);
+
+        return products.ProjectTo<TDto>(mapperConfiguration, new { bannedUserIds });
+    }
+
     public async Task<Product?> GetByIdAsync(
         int id, 
         CancellationToken cancellationToken)
