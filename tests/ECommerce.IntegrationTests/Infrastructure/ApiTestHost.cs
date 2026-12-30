@@ -357,6 +357,7 @@ public sealed class ApiTestHost : IAsyncDisposable
                 category.Id,
                 category.Name,
                 seller.Id,
+                sellerProfile.Id,
                 sellerProfile.StoreName,
                 productIds);
         });
@@ -683,6 +684,7 @@ public sealed record CatalogSeed(
     int CategoryId,
     string CategoryName,
     string SellerId,
+    int SellerProfileId,
     string StoreName,
     IReadOnlyList<int> ProductIds);
 

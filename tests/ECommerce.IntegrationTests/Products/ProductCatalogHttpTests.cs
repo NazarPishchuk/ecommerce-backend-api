@@ -58,6 +58,8 @@ public sealed class ProductCatalogHttpTests(SqlServerFixture sqlServer)
         { "maxPrice=10000000000000000", "Products.InvalidPrice" },
         { "minPrice=10&maxPrice=9.99", "Products.InvalidPriceRange" },
         { "categoryId=0", "Products.InvalidCategoryId" },
+        { "sellerProfileId=0", "Products.InvalidSellerProfileId" },
+        { "sellerProfileId=-1", "Products.InvalidSellerProfileId" },
         { "sort=cheapest", "Products.InvalidSort" },
         { "sort=1", "Products.InvalidSort" },
         { "search=" + new string('a', 201), "Products.InvalidSearch" },

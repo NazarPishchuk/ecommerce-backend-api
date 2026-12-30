@@ -201,6 +201,13 @@ public class ProductService(IUnitOfWork unitOfWork,
                 "Category id must be 1 or greater.");
         }
 
+        if (query.SellerProfileId < 1)
+        {
+            return Invalid(
+                "Products.InvalidSellerProfileId",
+                "Seller profile id must be 1 or greater.");
+        }
+
         if (query.MinPrice is < 0 or > ProductCatalogFilter.MaxStoredPrice ||
             query.MaxPrice is < 0 or > ProductCatalogFilter.MaxStoredPrice)
         {
@@ -231,6 +238,7 @@ public class ProductService(IUnitOfWork unitOfWork,
         return Result<ProductCatalogFilter>.Success(new ProductCatalogFilter(
             search,
             query.CategoryId,
+            query.SellerProfileId,
             query.MinPrice is { } min ? Math.Ceiling(min * 100) / 100 : null,
             query.MaxPrice is { } max ? Math.Floor(max * 100) / 100 : null,
             query.InStock,

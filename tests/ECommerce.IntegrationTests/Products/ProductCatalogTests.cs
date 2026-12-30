@@ -124,6 +124,53 @@ public sealed class ProductCatalogTests(SqlServerFixture sqlServer)
         Assert.Equal(0, unknown.TotalPages);
     }
 
+    [Fact]
+    public async Task SellerFilter_ReturnsOnlyThatSeller_AndCombinesWithOtherFilters()
+    {
+        var first = await Host.SeedCatalogAsync([new("Kettle", 20m), new("Toaster", 30m)]);
+        var second = await Host.SeedCatalogAsync([new("Kettle", 20m)], first.CategoryId);
+
+        AssertNewestFirst(
+            first,
+            [0, 1],
+            await CatalogAsync(new GetProductsQuery { SellerProfileId = first.SellerProfileId }));
+        AssertNewestFirst(
+            second,
+            [0],
+            await CatalogAsync(new GetProductsQuery { SellerProfileId = second.SellerProfileId }));
+
+        // The search alone matches both sellers, the seller alone both products.
+        AssertNewestFirst(
+            first,
+            [0],
+            await CatalogAsync(new GetProductsQuery
+            {
+                SellerProfileId = first.SellerProfileId,
+                Search = "kettle"
+            }));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SellerFilter_ForAnUnknownOrBannedSeller_IsEmpty(bool banned)
+    {
+        var sellerProfileId = int.MaxValue;
+
+        if (banned)
+        {
+            var seed = await Host.SeedCatalogAsync([new("Kettle", 20m)]);
+            await Host.SetSellerBannedAsync(seed.SellerId, true);
+            sellerProfileId = seed.SellerProfileId;
+        }
+
+        var page = await CatalogAsync(new GetProductsQuery { SellerProfileId = sellerProfileId });
+
+        Assert.Empty(page.Items);
+        Assert.Equal(0, page.TotalCount);
+        Assert.Equal(0, page.TotalPages);
+    }
+
     [Theory]
     [InlineData(null, new[] { 3, 2, 1, 0 })]
     [InlineData("newest", new[] { 3, 2, 1, 0 })]
@@ -249,6 +296,7 @@ public sealed class ProductCatalogTests(SqlServerFixture sqlServer)
             Assert.Equal(stockStatus, item.StockStatus);
             Assert.Equal(imageUrl, item.ImageUrl);
             Assert.Equal(seed.CategoryName, item.CategoryName);
+            Assert.Equal(seed.SellerProfileId, item.SellerProfileId);
             Assert.Equal(seed.StoreName, item.StoreName);
         }
     }

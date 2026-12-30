@@ -1,5 +1,7 @@
 using ECommerce.Application.Common;
 using ECommerce.Application.DTOs.Common;
+using ECommerce.Application.DTOs.Orders.Admin;
+using ECommerce.Application.DTOs.Orders.Customer;
 using ECommerce.Application.DTOs.Orders.Seller;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Results;
@@ -99,5 +101,29 @@ public sealed class SellerOrderVisibilityTests(SqlServerFixture sqlServer)
         Assert.Equal(SellerOrderRefundStatus.Pending, rejected.RefundStatus);
         Assert.Equal(refundId, rejected.RefundId);
         Assert.Single(view.SellerOrders, sellerOrder => sellerOrder.RefundStatus == SellerOrderRefundStatus.None);
+    }
+
+    [Fact]
+    public async Task OrderDetails_ShowTheCurrentProductImage_ToCustomerSellerAndAdmin()
+    {
+        const string imageUrl = "/images/products/headphones.webp";
+
+        var order = await Host.CreatePaidOrderAsync(10, 4);
+        var sellerOrder = Assert.Single(order.SellerOrders);
+
+        // Set after checkout: the image is the current one, not a snapshot.
+        await Host.QueryAsync(db => db.Products
+            .Where(product => product.Id == sellerOrder.ProductId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(product => product.ImageUrl, imageUrl)));
+
+        var customer = await Host.RunAsync<IOrderService, Result<GetOrderDto>>(service =>
+            service.GetMineByIdAsync(order.OrderId, order.CustomerId, CancellationToken.None));
+        var seller = await DetailsAsync(sellerOrder.Id, sellerOrder.SellerId);
+        var admin = await Host.RunAsync<IOrderService, Result<GetAdminOrderDto>>(service =>
+            service.GetByIdForAdminAsync(order.OrderId, CancellationToken.None));
+
+        Assert.Equal(imageUrl, Assert.Single(Assert.Single(customer.Value!.SellerOrders).OrderItems).ImageUrl);
+        Assert.Equal(imageUrl, Assert.Single(seller.Value!.OrderItems).ImageUrl);
+        Assert.Equal(imageUrl, Assert.Single(Assert.Single(admin.Value!.SellerOrders).OrderItems).ImageUrl);
     }
 }

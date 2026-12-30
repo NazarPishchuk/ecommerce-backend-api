@@ -74,6 +74,8 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 ### Product catalog and categories
 
 - Public product listing and detail endpoints show only products that are active, not blocked, and owned by a seller who is not banned.
+- `GET /api/products` is paged (`page`, `pageSize`) and sorted (`sort`: `newest`, `priceAsc`, `priceDesc`, `name`). The optional filters `search`, `categoryId`, `sellerProfileId`, `minPrice`, `maxPrice` and `inStock` can be combined. An invalid value returns `400` (for example `Products.InvalidSellerProfileId`); an unknown category, or an unknown or banned seller, returns an empty page.
+- Each listed product carries its `sellerProfileId` and `storeName`, so a product card can link to its store.
 - Sellers create, update, activate and deactivate their own products; admins block and unblock any product. A blocked product cannot be re-activated by its seller.
 - Editing a product never changes its stock. Sellers change stock by a relative adjustment (`{ "adjustment": -3 }`), so concurrent sales are not overwritten. An adjustment that would make stock negative, or leave no room for units that pending orders can still return, gets `409 Product.InvalidStockAdjustment`.
 - Stock status is derived (`OutOfStock` at 0, `LowStock` at 5 or fewer, otherwise `InStock`).
@@ -90,10 +92,12 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 - One cart per user, created at registration.
 - Add, increment, decrement and remove items. Quantity changes are atomic and bounded by current stock.
 - The cart view reports per-item availability (`Available`, `Unavailable`, `OutOfStock`, `InsufficientStock`) and totals only the available lines.
+- Each cart item carries the `sellerProfileId` and `storeName` of its seller. Both are `null` when the product no longer has a seller; such an item is `Unavailable`.
 
 ### Orders and checkout
 
 - Checkout turns the whole cart into one `Order` containing one `SellerOrder` per seller, with product name and unit price **snapshotted** into order items.
+- Order items in the checkout response and in the customer, seller and admin order details also carry `imageUrl`. It is the product's **current** image, not a snapshot.
 - Stock is **reserved at checkout** for 30 minutes (`Orders:Reservation:Ttl`); paying does not extend the reservation.
 - Every order has two independent states: `Status` (fulfilment: `Pending`, `Processing`, `Rejected`, `Cancelled`) and `PaymentStatus` (`Unpaid`, `PaymentPending`, `Paid`, `PartiallyRefunded`, `Refunded`).
 - Customers can cancel only `Unpaid` orders; cancellation restores stock exactly once.
@@ -355,7 +359,7 @@ The first run builds four .NET images and pulls the infrastructure images. SQL S
 docker compose ps
 ```
 
-`sqlserver` and `rabbitmq` should report `healthy`; `seq`, `mailpit`, `api`, `payment-service`, `fake-payment-provider` and `notification-service` should be `running`. The services do not expose health endpoints, so use a public request as a smoke test:
+`sqlserver` and `rabbitmq` should report `healthy`; `seq`, `mailpit`, `api`, `payment-service`, `fake-payment-provider` and `notification-service` should be `running`. The main API exposes `/health/live` and `/health/ready`; PaymentService, FakePaymentProvider and NotificationService have no health endpoints. As a smoke test, send a public request to the API:
 
 ```bash
 curl -i http://localhost:8080/api/categories        # macOS / Linux — expect 200 and []
@@ -590,7 +594,7 @@ PaymentService validates the signature and payload, applies the conditional stat
 **Logging and observability**
 - The API uses Serilog with request logging, writing to the console and to Seq. PaymentService, FakePaymentProvider and NotificationService use default console logging.
 - Outbox workers, consumers and handlers log published, retried, rejected and failed messages with message ids, which makes the event flow traceable.
-- There are no health endpoints, metrics or tracing.
+- Only the main API exposes health endpoints (`/health/live` and `/health/ready`); PaymentService, FakePaymentProvider and NotificationService have none. There are no metrics or tracing.
 
 **Error handling and retries**
 - Application services return `Result` / `Error` values for expected outcomes; model validation uses `[ApiController]` automatic `400` responses.
@@ -632,4 +636,4 @@ Planned:
 - Reconcile payments left `Pending` in PaymentService after their deadline, and refund late payments for cancelled orders.
 - Extend automated tests to authentication, catalog, cart and asynchronous messaging, and add end-to-end tests.
 - Add email notification types beyond account confirmation.
-- Add health endpoints and pagination, filtering, and sorting; evaluate refresh tokens and Redis caching when justified.
+- Evaluate refresh tokens and Redis caching when justified.

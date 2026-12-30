@@ -39,6 +39,7 @@ public class CartRepository(
             .AsNoTracking()
             .Include(x => x.CartItems)
                 .ThenInclude(x => x.Product)
+                    .ThenInclude(x => x.SellerProfile)
             .FirstOrDefaultAsync(
                 x => x.UserId == userId,
                 cancellationToken);
