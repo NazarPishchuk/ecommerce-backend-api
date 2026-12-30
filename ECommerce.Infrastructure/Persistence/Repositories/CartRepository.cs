@@ -123,6 +123,21 @@ public class CartRepository(
 
     }
 
+    public async Task<bool> TryDeleteLastUnitAsync(
+        int cartId,
+        int itemId,
+        CancellationToken cancellationToken)
+    {
+        var affectedRows = await dbContext.CartItems
+            .Where(x =>
+                x.CartId == cartId &&
+                x.Id == itemId &&
+                x.Quantity == 1)
+            .ExecuteDeleteAsync(cancellationToken);
+
+        return affectedRows == 1;
+    }
+
     public async Task<bool> TryAddItemAsync(
        CartItem cartItem,
        CancellationToken cancellationToken)

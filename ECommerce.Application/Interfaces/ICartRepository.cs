@@ -41,6 +41,13 @@ public interface ICartRepository
         int cartId,
         int itemId,
         CancellationToken cancellationToken);
+
+    /// <summary>Deletes the item only if its quantity is still 1.</summary>
+    Task<bool> TryDeleteLastUnitAsync(
+        int cartId,
+        int itemId,
+        CancellationToken cancellationToken);
+
     Task<bool> DeleteItemAsync(
         int cartId,
         int itemId,

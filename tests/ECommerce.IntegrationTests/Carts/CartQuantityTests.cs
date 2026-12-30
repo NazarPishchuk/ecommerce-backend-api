@@ -1,4 +1,3 @@
-using System.Reflection;
 using ECommerce.Application.DTOs.CartItems;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Results;
@@ -20,6 +19,12 @@ public sealed class CartQuantityTests(SqlServerFixture sqlServer)
         Host.QueryAsync(db => db.CartItems
             .Where(item => item.ProductId == shop.ProductId)
             .Select(item => item.Quantity)
+            .SingleAsync());
+
+    private Task<int> GetItemIdAsync(ShopFixture shop) =>
+        Host.QueryAsync(db => db.CartItems
+            .Where(item => item.ProductId == shop.ProductId)
+            .Select(item => item.Id)
             .SingleAsync());
 
     private static void AssertInsufficientStock(Result result)
@@ -73,10 +78,7 @@ public sealed class CartQuantityTests(SqlServerFixture sqlServer)
     public async Task Increment_StopsAtTheStock()
     {
         var shop = await Host.SeedShopAsync(stock: 3, cartQuantity: 2);
-        var itemId = await Host.QueryAsync(db => db.CartItems
-            .Where(item => item.ProductId == shop.ProductId)
-            .Select(item => item.Id)
-            .SingleAsync());
+        var itemId = await GetItemIdAsync(shop);
 
         Task<Result> IncrementAsync() => Host.RunAsync<ICartService, Result>(service =>
             service.IncrementCartItemAsync(itemId, shop.CustomerId, CancellationToken.None));
@@ -86,6 +88,45 @@ public sealed class CartQuantityTests(SqlServerFixture sqlServer)
 
         AssertInsufficientStock(await IncrementAsync());
         Assert.Equal(3, await GetCartQuantityAsync(shop));
+    }
+
+    [Fact]
+    public async Task Decrement_OfTheLastUnit_RemovesTheItem()
+    {
+        var shop = await Host.SeedShopAsync(cartQuantity: 1);
+        var itemId = await GetItemIdAsync(shop);
+
+        var result = await Host.RunAsync<ICartService, Result>(service =>
+            service.DecrementCartItemAsync(itemId, shop.CustomerId, CancellationToken.None));
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Empty(await GetQuantitiesAsync(shop.CustomerId, shop.ProductId));
+    }
+
+    /// <summary>The other request adds units after the decrement read quantity 1.</summary>
+    [Fact]
+    public async Task Decrement_KeepsUnitsAddedAfterItReadTheLastOne()
+    {
+        var shop = await Host.SeedShopAsync(stock: 10, cartQuantity: 1);
+        var itemId = await GetItemIdAsync(shop);
+
+        Result? added = null;
+
+        await using var scope = Host.ScopeFactory.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var service = ActivatorUtilities.CreateInstance<CartService>(
+            services,
+            CartRepositoryHook.Wrap(
+                services.GetRequiredService<ICartRepository>(),
+                nameof(ICartRepository.GetItemByIdAsync),
+                async () => added = await AddAsync(shop, 2)));
+
+        var result = await service.DecrementCartItemAsync(
+            itemId, shop.CustomerId, CancellationToken.None);
+
+        Assert.True(added?.IsSuccess);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal([2], await GetQuantitiesAsync(shop.CustomerId, shop.ProductId));
     }
 
     /// <summary>
@@ -105,8 +146,9 @@ public sealed class CartQuantityTests(SqlServerFixture sqlServer)
         await using var scope = Host.ScopeFactory.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var service = new CartService(
-            CartInsertHook.Wrap(
+            CartRepositoryHook.Wrap(
                 services.GetRequiredService<ICartRepository>(),
+                nameof(ICartRepository.GetItemByProductIdAsync),
                 async () => other = await AddAsync(customerId, productId, 2)),
             services.GetRequiredService<ISellerProfileRepository>(),
             services.GetRequiredService<IProductRepository>());
@@ -139,34 +181,4 @@ public sealed class CartQuantityTests(SqlServerFixture sqlServer)
             .Where(item => item.Cart.UserId == customerId && item.ProductId == productId)
             .Select(item => item.Quantity)
             .ToListAsync());
-}
-
-/// <summary>
-/// The real repository; runs an action before every
-/// <see cref="ICartRepository.TryAddItemAsync"/>.
-/// </summary>
-public class CartInsertHook : DispatchProxy
-{
-    private ICartRepository _inner = null!;
-    private Func<Task> _beforeInsert = null!;
-
-    public static ICartRepository Wrap(ICartRepository inner, Func<Task> beforeInsert)
-    {
-        var proxy = Create<ICartRepository, CartInsertHook>();
-        var hook = (CartInsertHook)(object)proxy;
-        hook._inner = inner;
-        hook._beforeInsert = beforeInsert;
-        return proxy;
-    }
-
-    protected override object? Invoke(MethodInfo? method, object?[]? args) =>
-        method!.Name == nameof(ICartRepository.TryAddItemAsync)
-            ? InsertAsync(method, args)
-            : method.Invoke(_inner, args);
-
-    private async Task<bool> InsertAsync(MethodInfo method, object?[]? args)
-    {
-        await _beforeInsert();
-        return await (Task<bool>)method.Invoke(_inner, args)!;
-    }
 }

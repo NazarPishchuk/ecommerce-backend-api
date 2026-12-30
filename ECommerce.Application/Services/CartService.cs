@@ -295,13 +295,14 @@ public class CartService(
                 "Cart item with this id was not found."));
         }
         
-        if(cartItem.Quantity == 1)
-        {
-            await cartRepository.DeleteItemAsync(
+        // If units were added after the read, nothing is deleted
+        // and the item is decremented below.
+        if (cartItem.Quantity == 1 &&
+            await cartRepository.TryDeleteLastUnitAsync(
                 cart.Id,
                 itemId,
-                cancellationToken);
-
+                cancellationToken))
+        {
             return Result.Success();
         }
 
