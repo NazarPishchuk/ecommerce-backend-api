@@ -47,6 +47,7 @@ public sealed class FakeProvider : IPaymentProvider
         decimal amount,
         string currency,
         DateTimeOffset expiresAtUtc,
+        string returnUrl,
         CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref _calls);

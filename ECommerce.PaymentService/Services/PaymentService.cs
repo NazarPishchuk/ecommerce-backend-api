@@ -1,16 +1,19 @@
-﻿using ECommerce.PaymentService.Domain;
+﻿using ECommerce.PaymentService.Configuration;
+using ECommerce.PaymentService.Domain;
 using ECommerce.PaymentService.DTOs;
 using ECommerce.PaymentService.Persistence;
 using ECommerce.PaymentService.Providers;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace ECommerce.PaymentService.Services;
 
 public class PaymentService(
         PaymentDbContext dbContext,
         IPaymentProvider paymentProvider,
-        TimeProvider timeProvider) : IPaymentService
+        TimeProvider timeProvider,
+        IOptions<StorefrontOptions> storefrontOptions) : IPaymentService
 {
     private const int SqlPrimaryKeyViolation = 2627;
     private const int SqlUniqueIndexViolation = 2601;
@@ -171,6 +174,7 @@ public class PaymentService(
             payment.Amount,
             payment.Currency,
             payment.ExpiresAtUtc,
+            storefrontOptions.Value.GetOrderUrl(payment.OrderId),
             cancellationToken);
 
         if (result is not PaymentProviderResult.SessionCreated providerResult)

@@ -7,4 +7,5 @@ public record GetPaymentSessionDto(
     decimal Amount,
     string Currency,
     FakePaymentStatus Status,
-    DateTimeOffset ExpiresAtUtc);
+    DateTimeOffset ExpiresAtUtc,
+    string? ReturnUrl);

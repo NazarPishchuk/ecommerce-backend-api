@@ -6,14 +6,34 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace ECommerce.FakePaymentProvider.Pages;
 
+public enum PayPageState
+{
+    Pending,
+    Succeeded,
+    Failed,
+
+    /// <summary>The deadline has passed and no payment was made.</summary>
+    Expired,
+
+    /// <summary>The result is stored, but the merchant did not acknowledge it.</summary>
+    NotDelivered
+}
+
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class PayModel(
     IPaymentSessionService paymentSessionService,
+    TimeProvider timeProvider,
     ILogger<PayModel> logger) : PageModel
 {
     public GetPaymentSessionDto PaymentSession { get; private set; } = null!;
 
-    public string? ErrorMessage { get; private set; }
+    public PayPageState State { get; private set; }
+
+    /// <summary>Whole minutes left to pay; 0 in the last minute.</summary>
+    public int MinutesLeft { get; private set; }
+
+    /// <summary>The customer chose another result than the stored one.</summary>
+    public bool HasConflict { get; private set; }
 
     public async Task<IActionResult> OnGetAsync(
         string id,
@@ -71,13 +91,12 @@ public class PayModel(
             {
                 SessionCompletionResult.NotFound => NotFound(),
 
-                SessionCompletionResult.Conflict => StatusCode(
-                    StatusCodes.Status409Conflict,
-                    "Payment session already has a different result."),
+                SessionCompletionResult.Conflict =>
+                    await ShowConflictAsync(id, cancellationToken),
 
                 SessionCompletionResult.Completed
                     or SessionCompletionResult.AlreadyCompleted =>
-                    RedirectToPage("/Pay", new { id }),
+                    await ReturnToMerchantAsync(id, cancellationToken),
 
                 SessionCompletionResult.Expired =>
                     await ShowExpiredAsync(id, cancellationToken),
@@ -107,6 +126,36 @@ public class PayModel(
         }
     }
 
+    /// <summary>
+    /// The result was delivered. The return URL is the one the merchant
+    /// stored with the session; nothing about the result is added to it.
+    /// </summary>
+    private async Task<IActionResult> ReturnToMerchantAsync(
+        string id,
+        CancellationToken cancellationToken)
+    {
+        if (!await LoadSessionAsync(id, cancellationToken))
+            return NotFound();
+
+        return PaymentSession.ReturnUrl is { } returnUrl
+            ? Redirect(returnUrl)
+            : RedirectToPage("/Pay", new { id });
+    }
+
+    private async Task<IActionResult> ShowConflictAsync(
+        string id,
+        CancellationToken cancellationToken)
+    {
+        if (!await LoadSessionAsync(id, cancellationToken))
+            return NotFound();
+
+        HasConflict = true;
+
+        Response.StatusCode = StatusCodes.Status409Conflict;
+
+        return Page();
+    }
+
     private async Task<IActionResult> ShowExpiredAsync(
         string id,
         CancellationToken cancellationToken)
@@ -114,9 +163,7 @@ public class PayModel(
         if (!await LoadSessionAsync(id, cancellationToken))
             return NotFound();
 
-        ErrorMessage =
-            "The payment session expired before the payment was made. " +
-            "The payment was not accepted and the failure was reported.";
+        State = PayPageState.Expired;
 
         Response.StatusCode = StatusCodes.Status409Conflict;
 
@@ -130,10 +177,7 @@ public class PayModel(
         if (!await LoadSessionAsync(id, cancellationToken))
             return NotFound();
 
-        ErrorMessage =
-            "The simulation result was saved in the fake provider, " +
-            "but no acknowledgment was received from PaymentService. " +
-            "You can retry sending the result.";
+        State = PayPageState.NotDelivered;
 
         Response.StatusCode = StatusCodes.Status502BadGateway;
 
@@ -152,6 +196,18 @@ public class PayModel(
             return false;
 
         PaymentSession = session;
+
+        var timeLeft = session.ExpiresAtUtc - timeProvider.GetUtcNow();
+
+        MinutesLeft = Math.Max(0, (int)timeLeft.TotalMinutes);
+
+        State = session.Status switch
+        {
+            FakePaymentStatus.Succeeded => PayPageState.Succeeded,
+            FakePaymentStatus.Failed => PayPageState.Failed,
+            _ when timeLeft <= TimeSpan.Zero => PayPageState.Expired,
+            _ => PayPageState.Pending
+        };
 
         return true;
     }

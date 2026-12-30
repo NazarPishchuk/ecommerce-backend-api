@@ -6,12 +6,15 @@ public interface IPaymentSessionStore
     /// Returns the session of <paramref name="paymentId"/> or creates it.
     /// An existing session is returned as it is, even after its deadline;
     /// a new one is created only before <paramref name="expiresAtUtc"/>.
+    /// <paramref name="returnUrl"/> is stored on a new session only and is
+    /// not compared with an existing one.
     /// </summary>
     Task<SessionCreation> GetOrCreateAsync(
         Guid paymentId,
         decimal amount,
         string currency,
         DateTimeOffset expiresAtUtc,
+        string? returnUrl,
         CancellationToken cancellationToken);
 
     Task<PaymentSession?> GetByIdAsync(

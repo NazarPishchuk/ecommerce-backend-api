@@ -1,5 +1,6 @@
 ﻿
 using System.ComponentModel.DataAnnotations;
+using ECommerce.FakePaymentProvider.Entities;
 
 namespace ECommerce.FakePaymentProvider.DTOs;
 
@@ -19,6 +20,14 @@ public record CreatePaymentSessionDto : IValidatableObject
     /// Absolute deadline after which the payment cannot succeed.
     /// </summary>
     public DateTimeOffset ExpiresAtUtc { get; init; }
+
+    /// <summary>
+    /// Optional absolute http(s) address the customer is sent to once the
+    /// result was delivered. Not part of the session's identity: an existing
+    /// session keeps the address it was created with.
+    /// </summary>
+    [StringLength(PaymentSession.MaxReturnUrlLength)]
+    public string? ReturnUrl { get; init; }
 
     public IEnumerable<ValidationResult> Validate(
         ValidationContext validationContext)
@@ -43,5 +52,16 @@ public record CreatePaymentSessionDto : IValidatableObject
                 "Amount must have at most two decimal places.",
                 [nameof(Amount)]);
         }
+
+        if (ReturnUrl is not null && !IsHttpUrl(ReturnUrl))
+        {
+            yield return new ValidationResult(
+                "ReturnUrl must be an absolute http or https URL.",
+                [nameof(ReturnUrl)]);
+        }
     }
+
+    private static bool IsHttpUrl(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
 }

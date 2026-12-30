@@ -122,6 +122,7 @@ services:
       FakePaymentProvider__BaseUrl: http://fake-payment-provider:8080/
       FakePaymentProvider__WebhookSecret: ${PAYMENT_WEBHOOK_SECRET:?Set PAYMENT_WEBHOOK_SECRET in .env}
       FakePaymentProvider__ApiKey: ${FAKE_PROVIDER_API_KEY:?Set FAKE_PROVIDER_API_KEY in .env}
+      Storefront__BaseUrl: ${PUBLIC_STOREFRONT_URL:-http://localhost:5173}
       PaymentService__InternalApiKey: ${PAYMENT_INTERNAL_API_KEY:?Set PAYMENT_INTERNAL_API_KEY in .env}
     ports:
       - "127.0.0.1:${PAYMENT_PORT:-8081}:8080"

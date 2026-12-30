@@ -70,6 +70,10 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
+// The checkout page's assets live under wwwroot/pay/assets, so the page needs
+// nothing outside /pay/*.
+app.UseStaticFiles();
+
 app.UseAuthorization();
 
 app.MapControllers();

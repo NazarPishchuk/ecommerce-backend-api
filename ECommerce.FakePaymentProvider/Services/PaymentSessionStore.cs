@@ -26,6 +26,7 @@ public class PaymentSessionStore(
         decimal amount,
         string currency,
         DateTimeOffset expiresAtUtc,
+        string? returnUrl,
         CancellationToken cancellationToken)
     {
         var existing = await FindByPaymentIdAsync(paymentId, cancellationToken);
@@ -44,6 +45,7 @@ public class PaymentSessionStore(
             Amount = amount,
             Currency = currency,
             ExpiresAtUtc = expiresAtUtc.ToUniversalTime(),
+            ReturnUrl = returnUrl,
             CreatedAt = now
         };
 

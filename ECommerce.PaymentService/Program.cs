@@ -39,6 +39,15 @@ builder.Services
         "FakePaymentProvider:ApiKey must be at least 32 characters.")
     .ValidateOnStart();
 
+builder.Services
+    .AddOptions<StorefrontOptions>()
+    .Bind(builder.Configuration.GetSection(
+        StorefrontOptions.SectionName))
+    .Validate(
+        options => options.IsValid(),
+        "Storefront:BaseUrl must be an absolute http(s) URL.")
+    .ValidateOnStart();
+
 builder.Services.AddDbContext<PaymentDbContext>(options =>
     options.UseSqlServer(
         builder.Configuration.GetConnectionString("PaymentDbConnectionString")));

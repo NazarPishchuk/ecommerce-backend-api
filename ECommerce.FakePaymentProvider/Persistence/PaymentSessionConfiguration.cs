@@ -48,6 +48,9 @@ public class PaymentSessionConfiguration : IEntityTypeConfiguration<PaymentSessi
             .HasMaxLength(3)
             .IsRequired();
 
+        builder.Property(session => session.ReturnUrl)
+            .HasMaxLength(PaymentSession.MaxReturnUrlLength);
+
         // 100 ns, the precision of DateTimeOffset: deadlines are compared
         // and PaidAt is resent exactly as it was first stored.
         builder.Property(session => session.ExpiresAtUtc)
