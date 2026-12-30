@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using ECommerce.Api.Controllers;
 using ECommerce.Application.Authorization;
 using ECommerce.Application.DTOs.Authentication;
@@ -54,7 +53,7 @@ public sealed class AuthFlowTests(SqlServerFixture sqlServer)
         Assert.Equal(1, await Host.QueryAsync(db => db.Carts
             .CountAsync(cart => cart.UserId == account.UserId)));
 
-        await AssertProblemAsync(
+        await ApiClientExtensions.AssertProblemAsync(
             await LoginAsync(account.Email, Password),
             HttpStatusCode.Forbidden,
             AuthErrorCodes.SignInNotAllowed);
@@ -71,11 +70,11 @@ public sealed class AuthFlowTests(SqlServerFixture sqlServer)
     {
         var account = await RegisterConfirmedAsync();
 
-        var wrongPassword = await AssertProblemAsync(
+        var wrongPassword = await ApiClientExtensions.AssertProblemAsync(
             await LoginAsync(account.Email, WrongPassword),
             HttpStatusCode.Unauthorized,
             AuthErrorCodes.InvalidCredentials);
-        var unknownEmail = await AssertProblemAsync(
+        var unknownEmail = await ApiClientExtensions.AssertProblemAsync(
             await LoginAsync(NewEmail(), WrongPassword),
             HttpStatusCode.Unauthorized,
             AuthErrorCodes.InvalidCredentials);
@@ -93,7 +92,7 @@ public sealed class AuthFlowTests(SqlServerFixture sqlServer)
 
         for (var attempt = 1; attempt <= 4; attempt++)
         {
-            await AssertProblemAsync(
+            await ApiClientExtensions.AssertProblemAsync(
                 await LoginAsync(account.Email, WrongPassword),
                 HttpStatusCode.Unauthorized,
                 AuthErrorCodes.InvalidCredentials);
@@ -102,7 +101,7 @@ public sealed class AuthFlowTests(SqlServerFixture sqlServer)
         // The fifth failure starts the lockout.
         foreach (var password in new[] { WrongPassword, Password })
         {
-            await AssertProblemAsync(
+            await ApiClientExtensions.AssertProblemAsync(
                 await LoginAsync(account.Email, password),
                 HttpStatusCode.Forbidden,
                 AuthErrorCodes.AccountLocked);
@@ -147,11 +146,11 @@ public sealed class AuthFlowTests(SqlServerFixture sqlServer)
         Assert.Equal(HttpStatusCode.OK, await GetStatusAsync(banned, Cart));
 
         // Refused by the missing role, so without a business error code.
-        await AssertProblemAsync(
+        await ApiClientExtensions.AssertProblemAsync(
             await banned.GetAsync(MyStore),
             HttpStatusCode.Forbidden,
             code: null);
-        await AssertProblemAsync(
+        await ApiClientExtensions.AssertProblemAsync(
             await OpenStoreAsync(banned),
             HttpStatusCode.Forbidden,
             "SellerProfile.UserBanned");
@@ -239,18 +238,4 @@ public sealed class AuthFlowTests(SqlServerFixture sqlServer)
             .Where(userRole => userRole.UserId == account.UserId)
             .Join(db.Roles, userRole => userRole.RoleId, role => role.Id, (_, role) => role.Name!)
             .ToListAsync());
-
-    /// <summary>Returns the problem body for further checks.</summary>
-    private static async Task<JsonObject> AssertProblemAsync(
-        HttpResponseMessage response,
-        HttpStatusCode status,
-        string? code)
-    {
-        Assert.Equal(status, response.StatusCode);
-
-        var problem = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
-        Assert.Equal(code, problem["code"]?.GetValue<string>());
-
-        return problem;
-    }
 }

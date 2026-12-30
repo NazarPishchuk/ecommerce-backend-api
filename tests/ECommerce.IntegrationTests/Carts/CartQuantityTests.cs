@@ -1,20 +1,20 @@
+using System.Reflection;
 using ECommerce.Application.DTOs.CartItems;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Results;
+using ECommerce.Application.Services;
 using ECommerce.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ECommerce.IntegrationTests.Carts;
 
-/// <summary>Adding to a product that is already in the cart.</summary>
+/// <summary>Cart quantities against the stock, for new and existing items.</summary>
 public sealed class CartQuantityTests(SqlServerFixture sqlServer)
     : ApiIntegrationTest(sqlServer)
 {
     private Task<Result> AddAsync(ShopFixture shop, int quantity) =>
-        Host.RunAsync<ICartService, Result>(service => service.AddCartItemAsync(
-            shop.CustomerId,
-            new AddCartItemDto { ProductId = shop.ProductId, Quantity = quantity },
-            CancellationToken.None));
+        AddAsync(shop.CustomerId, shop.ProductId, quantity);
 
     private Task<int> GetCartQuantityAsync(ShopFixture shop) =>
         Host.QueryAsync(db => db.CartItems
@@ -54,5 +54,119 @@ public sealed class CartQuantityTests(SqlServerFixture sqlServer)
         Assert.Equal(8, results.Count(result => result.IsSuccess));
         Assert.All(results.Where(result => result.IsFailure), AssertInsufficientStock);
         Assert.Equal(10, await GetCartQuantityAsync(shop));
+    }
+
+    [Fact]
+    public async Task FirstAdd_AboveTheStock_CreatesNoItem()
+    {
+        var customer = await Host.SeedShopAsync();
+        var shop = await Host.SeedShopAsync(stock: 10);
+
+        AssertInsufficientStock(await AddAsync(customer.CustomerId, shop.ProductId, 11));
+        Assert.Empty(await GetQuantitiesAsync(customer.CustomerId, shop.ProductId));
+
+        Assert.True((await AddAsync(customer.CustomerId, shop.ProductId, 10)).IsSuccess);
+        Assert.Equal([10], await GetQuantitiesAsync(customer.CustomerId, shop.ProductId));
+    }
+
+    [Fact]
+    public async Task Increment_StopsAtTheStock()
+    {
+        var shop = await Host.SeedShopAsync(stock: 3, cartQuantity: 2);
+        var itemId = await Host.QueryAsync(db => db.CartItems
+            .Where(item => item.ProductId == shop.ProductId)
+            .Select(item => item.Id)
+            .SingleAsync());
+
+        Task<Result> IncrementAsync() => Host.RunAsync<ICartService, Result>(service =>
+            service.IncrementCartItemAsync(itemId, shop.CustomerId, CancellationToken.None));
+
+        Assert.True((await IncrementAsync()).IsSuccess);
+        Assert.Equal(3, await GetCartQuantityAsync(shop));
+
+        AssertInsufficientStock(await IncrementAsync());
+        Assert.Equal(3, await GetCartQuantityAsync(shop));
+    }
+
+    /// <summary>
+    /// The other request adds the same product after this one found no item
+    /// in the cart, just before it inserts its own.
+    /// </summary>
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(4, false)]
+    public async Task SimultaneousFirstAdds_ShareOneItem_WithinTheStock(int stock, bool bothFit)
+    {
+        var customerId = (await Host.SeedShopAsync()).CustomerId;
+        var productId = (await Host.SeedShopAsync(stock)).ProductId;
+
+        Result? other = null;
+
+        await using var scope = Host.ScopeFactory.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var service = new CartService(
+            CartInsertHook.Wrap(
+                services.GetRequiredService<ICartRepository>(),
+                async () => other = await AddAsync(customerId, productId, 2)),
+            services.GetRequiredService<ISellerProfileRepository>(),
+            services.GetRequiredService<IProductRepository>());
+
+        var result = await service.AddCartItemAsync(
+            customerId,
+            new AddCartItemDto { ProductId = productId, Quantity = 3 },
+            CancellationToken.None);
+
+        Assert.NotNull(other);
+        Assert.True(other.Value.IsSuccess, other.Value.Error?.Message);
+
+        if (bothFit)
+            Assert.True(result.IsSuccess, result.Error?.Message);
+        else
+            AssertInsufficientStock(result);
+
+        Assert.Equal([bothFit ? 5 : 2], await GetQuantitiesAsync(customerId, productId));
+    }
+
+    private Task<Result> AddAsync(string customerId, int productId, int quantity) =>
+        Host.RunAsync<ICartService, Result>(service => service.AddCartItemAsync(
+            customerId,
+            new AddCartItemDto { ProductId = productId, Quantity = quantity },
+            CancellationToken.None));
+
+    /// <summary>The quantity of every row of the product in the customer's cart.</summary>
+    private Task<List<int>> GetQuantitiesAsync(string customerId, int productId) =>
+        Host.QueryAsync(db => db.CartItems
+            .Where(item => item.Cart.UserId == customerId && item.ProductId == productId)
+            .Select(item => item.Quantity)
+            .ToListAsync());
+}
+
+/// <summary>
+/// The real repository; runs an action before every
+/// <see cref="ICartRepository.TryAddItemAsync"/>.
+/// </summary>
+public class CartInsertHook : DispatchProxy
+{
+    private ICartRepository _inner = null!;
+    private Func<Task> _beforeInsert = null!;
+
+    public static ICartRepository Wrap(ICartRepository inner, Func<Task> beforeInsert)
+    {
+        var proxy = Create<ICartRepository, CartInsertHook>();
+        var hook = (CartInsertHook)(object)proxy;
+        hook._inner = inner;
+        hook._beforeInsert = beforeInsert;
+        return proxy;
+    }
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args) =>
+        method!.Name == nameof(ICartRepository.TryAddItemAsync)
+            ? InsertAsync(method, args)
+            : method.Invoke(_inner, args);
+
+    private async Task<bool> InsertAsync(MethodInfo method, object?[]? args)
+    {
+        await _beforeInsert();
+        return await (Task<bool>)method.Invoke(_inner, args)!;
     }
 }
