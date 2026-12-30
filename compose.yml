@@ -84,6 +84,8 @@ services:
       Jwt__Audience: ${JWT_AUDIENCE:-ECommerce.Client}
       SeedAdmin__Email: ${SEED_ADMIN_EMAIL:?Set SEED_ADMIN_EMAIL in .env}
       SeedAdmin__Password: ${SEED_ADMIN_PASSWORD:?Set SEED_ADMIN_PASSWORD in .env}
+      DemoData__Enabled: ${DEMO_DATA_ENABLED:-false}
+      DemoData__Password: ${DEMO_DATA_PASSWORD:-}
       PaymentService__BaseUrl: http://payment-service:8080/
       PaymentService__InternalApiKey: ${PAYMENT_INTERNAL_API_KEY:?Set PAYMENT_INTERNAL_API_KEY in .env}
     ports:

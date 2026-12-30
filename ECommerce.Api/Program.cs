@@ -386,6 +386,24 @@ if (builder.Environment.IsDevelopment())
     builder.Services.AddScoped<DevelopmentAdminSeeder>();
 }
 
+// Opt-in in every environment, Development included.
+var demoDataEnabled = builder.Configuration.GetValue<bool>(
+    $"{DemoDataOptions.SectionName}:{nameof(DemoDataOptions.Enabled)}");
+
+if (demoDataEnabled)
+{
+    builder.Services
+        .AddOptions<DemoDataOptions>()
+        .Bind(
+            builder.Configuration.GetSection(
+                DemoDataOptions.SectionName))
+        .Validate(
+            options => !string.IsNullOrWhiteSpace(options.Password),
+            "DemoData:Password is required when demo data is enabled.");
+
+    builder.Services.AddScoped<DemoDataSeeder>();
+}
+
 builder.Services.AddScoped<PaymentEventHandler>();
 builder.Services.AddScoped<RefundEventHandler>();
 builder.Services.AddHostedService<PaymentEventsConsumer>();
@@ -449,6 +467,15 @@ if (app.Environment.IsDevelopment())
         scope.ServiceProvider.GetRequiredService<DevelopmentAdminSeeder>();
 
     await adminSeeder.SeedAsync();
+}
+
+if (demoDataEnabled)
+{
+    await using var scope = app.Services.CreateAsyncScope();
+
+    await scope.ServiceProvider
+        .GetRequiredService<DemoDataSeeder>()
+        .SeedAsync();
 }
 
 // Request logging stays outside the exception handler: it records the final
