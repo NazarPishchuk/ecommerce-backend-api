@@ -38,6 +38,16 @@ public interface IProductService
         UpdateProductDto dto, 
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Changes the available stock by a relative amount, so it combines
+    /// correctly with sales and returns that happen at the same time.
+    /// </summary>
+    Task<Result> AdjustStockAsync(
+        int id,
+        string userId,
+        AdjustProductStockDto dto,
+        CancellationToken cancellationToken);
+
     Task<Result> ActivateProductAsync(
         int id, 
         string userId,

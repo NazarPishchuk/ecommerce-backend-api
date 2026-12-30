@@ -361,6 +361,51 @@ public class ProductService(IUnitOfWork unitOfWork,
         return Result.Success();
     }
 
+    public async Task<Result> AdjustStockAsync(
+        int id,
+        string userId,
+        AdjustProductStockDto dto,
+        CancellationToken cancellationToken)
+    {
+        var sellerProfile = await GetSellerProfileAsync(userId, cancellationToken);
+
+        // Leaving without commit rolls a refused adjustment back.
+        await using var transaction =
+            await unitOfWork.BeginTransactionAsync(cancellationToken);
+
+        var adjusted = await productRepository.TryAdjustStockAsync(
+            id,
+            sellerProfile.Id,
+            dto.Adjustment,
+            cancellationToken);
+
+        if (adjusted)
+        {
+            await transaction.CommitAsync(cancellationToken);
+
+            return Result.Success();
+        }
+
+        var product = await productRepository.GetMineByIdAsync(
+            id,
+            sellerProfile.Id,
+            cancellationToken);
+
+        if (product is null)
+        {
+            return Result.Failure(new Error(
+                "Product.NotFound",
+                ErrorType.NotFound,
+                "Product with this id was not found."));
+        }
+
+        return Result.Failure(new Error(
+            "Product.InvalidStockAdjustment",
+            ErrorType.Conflict,
+            "The adjustment would make the stock negative or exceed the maximum, " +
+            "including units reserved by pending orders."));
+    }
+
     private async Task<SellerProfile> GetSellerProfileAsync(
         string userId,
         CancellationToken cancellationToken)

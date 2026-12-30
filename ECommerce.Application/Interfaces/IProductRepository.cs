@@ -57,6 +57,20 @@ public interface IProductRepository
         int quantity,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Adds <paramref name="adjustment"/> (not 0, may be negative) to the
+    /// available stock of the seller's product. The caller must run it in a
+    /// transaction and roll back if it returns false: the product is not the
+    /// seller's, the stock would become negative, or the available stock plus
+    /// the units that pending seller orders can still return would exceed
+    /// <see cref="int.MaxValue"/>.
+    /// </summary>
+    Task<bool> TryAdjustStockAsync(
+        int id,
+        int sellerProfileId,
+        int adjustment,
+        CancellationToken cancellationToken);
+
     void Add(Product product);
 }
 

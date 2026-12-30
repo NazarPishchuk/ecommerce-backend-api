@@ -5,6 +5,7 @@ using ECommerce.Application.DTOs.Products;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Products;
 using ECommerce.Domain.Entities;
+using ECommerce.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 
 namespace ECommerce.Infrastructure.Persistence.Repositories;
@@ -183,6 +184,76 @@ public class ProductRepository(
                     x => x.Quantity,
                     x => x.Quantity + quantity),
                 cancellationToken);
+    }
+
+    /// <remarks>
+    /// Invariant: available stock + units of pending seller orders (they can
+    /// still be cancelled or rejected, paid or not) &lt;= int.MaxValue, so
+    /// <see cref="IncreaseStockAsync"/> can always return them. Only a positive
+    /// adjustment raises that total. The statement order matters:
+    /// <list type="number">
+    /// <item>Settled units are read before the product is locked. Cancel and
+    /// reject lock the seller order first and the product second, so reading
+    /// seller orders under the product lock could deadlock if the database
+    /// does not use READ_COMMITTED_SNAPSHOT. Settled seller orders never
+    /// become pending again, so an old value only makes the check
+    /// stricter.</item>
+    /// <item>The update locks the product. Checkout decreases stock before it
+    /// inserts order items, so from here on every checkout of this product is
+    /// either committed and counted below, or waits for this transaction.</item>
+    /// <item>Order items are read without their seller orders; cancel, reject
+    /// and confirm never lock them.</item>
+    /// </list>
+    /// </remarks>
+    public async Task<bool> TryAdjustStockAsync(
+        int id,
+        int sellerProfileId,
+        int adjustment,
+        CancellationToken cancellationToken)
+    {
+        var orderedItems = dbContext.OrderItems
+            .Where(item => item.ProductId == id);
+
+        var settledUnits = adjustment > 0
+            ? await orderedItems
+                .TagWith(OrderQueryTags.SettledUnits)
+                .Where(item => item.SellerOrder.Status != SellerOrderStatus.Pending)
+                .SumAsync(item => (long)item.Quantity, cancellationToken)
+            : 0;
+
+        // The bounds are computed here, so no SQL expression can overflow:
+        // the update only adds to a quantity that leaves room for it.
+        var minQuantity = (int)Math.Max(0L, -(long)adjustment);
+        var maxQuantity = (int)Math.Min(int.MaxValue, int.MaxValue - (long)adjustment);
+
+        var affectedRows = await dbContext.Products
+            .Where(product =>
+                product.Id == id &&
+                product.SellerProfileId == sellerProfileId &&
+                product.Quantity >= minQuantity &&
+                product.Quantity <= maxQuantity)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    product => product.Quantity,
+                    product => product.Quantity + adjustment),
+                cancellationToken);
+
+        if (affectedRows != 1)
+            return false;
+
+        if (adjustment < 0)
+            return true;
+
+        // A projection reads the row just updated, never a tracked entity.
+        var availableUnits = await dbContext.Products
+            .Where(product => product.Id == id)
+            .Select(product => (long)product.Quantity)
+            .SingleAsync(cancellationToken);
+
+        var orderedUnits = await orderedItems
+            .SumAsync(item => (long)item.Quantity, cancellationToken);
+
+        return availableUnits + (orderedUnits - settledUnits) <= int.MaxValue;
     }
 
     public void Add(Product product)

@@ -108,5 +108,12 @@ public sealed class FaultyProductRepository(
         CancellationToken cancellationToken) =>
         inner.TryDecreaseStockAsync(productId, quantity, cancellationToken);
 
+    public Task<bool> TryAdjustStockAsync(
+        int id,
+        int sellerProfileId,
+        int adjustment,
+        CancellationToken cancellationToken) =>
+        inner.TryAdjustStockAsync(id, sellerProfileId, adjustment, cancellationToken);
+
     public void Add(Product product) => inner.Add(product);
 }

@@ -58,7 +58,9 @@ public class ProductMappingProfile : Profile
         CreateMap<CreateProductDto, Product>()
             .ForMember(dest => dest.ImageUrl, opt => opt.Ignore());
 
+        // Stock changes only through atomic updates, never through an edit.
         CreateMap<UpdateProductDto, Product>()
-            .ForMember(dest => dest.ImageUrl, opt => opt.Ignore());
+            .ForMember(dest => dest.ImageUrl, opt => opt.Ignore())
+            .ForMember(dest => dest.Quantity, opt => opt.Ignore());
     }
 }

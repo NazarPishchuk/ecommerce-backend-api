@@ -111,6 +111,24 @@ public class ProductsController(IProductService productService) : ApiControllerB
 
 
     [Authorize(Roles = AppRoles.Seller)]
+    [HttpPatch("{id:int}/stock")]
+    public async Task<IActionResult> AdjustStockAsync(
+        int id,
+        AdjustProductStockDto dto,
+        CancellationToken cancellationToken)
+    {
+        var result = await productService.AdjustStockAsync(id, CurrentUserId, dto, cancellationToken);
+
+        if (result.IsFailure)
+        {
+            return MapError(result.Error!);
+        }
+
+        return NoContent();
+    }
+
+
+    [Authorize(Roles = AppRoles.Seller)]
     [HttpPatch("{id:int}/activate")]
     public async Task<IActionResult> ActivateProductAsync(
         int id, 
