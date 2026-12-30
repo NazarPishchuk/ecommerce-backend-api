@@ -632,7 +632,6 @@ The order flow is **create → pay → reconcile payment → seller confirmation
 Planned:
 
 - Reconcile refunds: resume refunds left `Pending` in PaymentService, re-request refunds that never reached it (same refund id), and apply final outcomes the API missed.
-- Build a dedicated Delivery and Fulfillment Service for shipment processing, tracking, and delivery transitions. `Shipped` and `Delivered` statuses already exist in the domain model; the workflow is not implemented yet.
 - Reconcile payments left `Pending` in PaymentService after their deadline, and refund late payments for cancelled orders.
 - Extend automated tests to authentication, catalog, cart and asynchronous messaging, and add end-to-end tests.
 - Add email notification types beyond account confirmation.
