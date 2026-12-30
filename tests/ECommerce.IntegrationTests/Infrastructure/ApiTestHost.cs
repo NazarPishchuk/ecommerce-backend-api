@@ -91,6 +91,7 @@ public sealed class ApiTestHost : IAsyncDisposable
         services.AddScoped<IUnitOfWork>(sp =>
             sp.GetRequiredService<ECommerceDbContext>());
         services.AddScoped<ICartRepository, CartRepository>();
+        services.AddScoped<ICartService, CartService>();
         services.AddSingleton(stockFaults);
         services.AddScoped<IProductRepository>(sp => new FaultyProductRepository(
             new ProductRepository(
@@ -340,6 +341,7 @@ public sealed class ApiTestHost : IAsyncDisposable
                     Description = "Test product",
                     Price = item.Price,
                     Quantity = item.Quantity,
+                    ImageUrl = item.ImageUrl,
                     CategoryId = category.Id,
                     SellerProfileId = sellerProfile.Id,
                     IsActive = item.IsActive,
@@ -674,7 +676,8 @@ public sealed record CatalogProduct(
     decimal Price,
     int Quantity = 10,
     bool IsActive = true,
-    bool IsBlocked = false);
+    bool IsBlocked = false,
+    string? ImageUrl = null);
 
 public sealed record CatalogSeed(
     int CategoryId,

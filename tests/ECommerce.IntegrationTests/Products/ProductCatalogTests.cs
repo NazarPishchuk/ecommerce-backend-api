@@ -218,13 +218,13 @@ public sealed class ProductCatalogTests(SqlServerFixture sqlServer)
     }
 
     [Fact]
-    public async Task Items_AreProjectedWithCategoryStoreAndStockStatus()
+    public async Task Items_AreProjectedWithCategoryStoreStockStatusAndImage()
     {
         var seed = await Host.SeedCatalogAsync(
         [
             new("Sold out", 1.50m, Quantity: 0),
             new("Almost gone", 2.25m, Quantity: 5),
-            new("Plenty", 3m, Quantity: 6)
+            new("Plenty", 3m, Quantity: 6, ImageUrl: "/images/products/plenty.webp")
         ]);
 
         var page = await CatalogAsync(new GetProductsQuery { CategoryId = seed.CategoryId, Sort = "priceAsc" });
@@ -233,14 +233,21 @@ public sealed class ProductCatalogTests(SqlServerFixture sqlServer)
             page.Items,
             item => AssertItem(item, 0, "Sold out", 1.50m, StockStatus.OutOfStock),
             item => AssertItem(item, 1, "Almost gone", 2.25m, StockStatus.LowStock),
-            item => AssertItem(item, 2, "Plenty", 3m, StockStatus.InStock));
+            item => AssertItem(item, 2, "Plenty", 3m, StockStatus.InStock, "/images/products/plenty.webp"));
 
-        void AssertItem(GetProductListDto item, int index, string name, decimal price, StockStatus stockStatus)
+        void AssertItem(
+            GetProductListDto item,
+            int index,
+            string name,
+            decimal price,
+            StockStatus stockStatus,
+            string? imageUrl = null)
         {
             Assert.Equal(seed.ProductIds[index], item.Id);
             Assert.Equal(name, item.Name);
             Assert.Equal(price, item.Price);
             Assert.Equal(stockStatus, item.StockStatus);
+            Assert.Equal(imageUrl, item.ImageUrl);
             Assert.Equal(seed.CategoryName, item.CategoryName);
             Assert.Equal(seed.StoreName, item.StoreName);
         }

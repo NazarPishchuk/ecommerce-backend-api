@@ -54,8 +54,11 @@ public class ProductMappingProfile : Profile
                             ? StockStatus.LowStock
                             : StockStatus.InStock));
 
-        CreateMap<CreateProductDto, Product>();
+        // Sellers do not control the image; an update keeps the stored path.
+        CreateMap<CreateProductDto, Product>()
+            .ForMember(dest => dest.ImageUrl, opt => opt.Ignore());
 
-        CreateMap<UpdateProductDto, Product>();
+        CreateMap<UpdateProductDto, Product>()
+            .ForMember(dest => dest.ImageUrl, opt => opt.Ignore());
     }
 }
