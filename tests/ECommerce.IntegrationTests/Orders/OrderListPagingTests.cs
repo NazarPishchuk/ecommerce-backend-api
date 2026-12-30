@@ -1,5 +1,5 @@
 using ECommerce.Application.Common;
-using ECommerce.Application.DTOs.Common;
+using ECommerce.Application.DTOs.Orders.Admin;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Results;
 using ECommerce.Domain.Entities;
@@ -26,7 +26,7 @@ public sealed class OrderListPagingTests(SqlServerFixture sqlServer)
         int? page = null,
         int? pageSize = null)
     {
-        var query = new PageQuery { Page = page, PageSize = pageSize };
+        var query = new GetAdminOrdersQuery { Page = page, PageSize = pageSize };
         var cancellationToken = CancellationToken.None;
 
         return Host.RunAsync<IOrderService, Result<PagedResult<int>>>(async service => list switch
@@ -241,5 +241,64 @@ public sealed class OrderListPagingTests(SqlServerFixture sqlServer)
         Assert.True(result.IsFailure);
         Assert.Equal(ErrorType.Validation, result.Error!.Type);
         Assert.Equal(code, result.Error.Code);
+    }
+
+    /// <summary>
+    /// Gives the shop's customer an own name and an email address without
+    /// digits, so that an order id never matches it.
+    /// </summary>
+    private Task SetCustomerAsync(ShopFixture shop, string email, string firstName, string lastName) =>
+        Host.QueryAsync(db => db.Users
+            .Where(user => user.Id == shop.CustomerId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(user => user.Email, email)
+                .SetProperty(user => user.FirstName, firstName)
+                .SetProperty(user => user.LastName, lastName)));
+
+    [Fact]
+    public async Task AdminOrders_ShowTheCustomer_AndAreFoundByIdAndByEmail()
+    {
+        var shop = await Host.SeedShopAsync();
+        var other = await Host.SeedShopAsync();
+        await SetCustomerAsync(shop, "ada.lovelace@example.test", "Ada", "Lovelace");
+        await SetCustomerAsync(other, "alan.turing@example.test", "Alan", "Turing");
+        var createdAt = await NextCreatedAtAsync();
+        var orderId = (await InsertOrdersAsync(shop, paid: true, createdAt))[0];
+        var otherId = (await InsertOrdersAsync(other, paid: true, createdAt))[0];
+
+        async Task<IReadOnlyList<GetAdminOrderListDto>> SearchAsync(string? search)
+        {
+            var result = await Host.RunAsync<IOrderService, Result<PagedResult<GetAdminOrderListDto>>>(
+                service => service.GetAllForAdminAsync(
+                    new GetAdminOrdersQuery { Search = search },
+                    CancellationToken.None));
+
+            Assert.True(result.IsSuccess, result.Error?.Message);
+            return result.Value!.Items;
+        }
+
+        // The two newest orders of the database.
+        var all = await SearchAsync(null);
+        Assert.Equal(
+            [(otherId, "alan.turing@example.test", "Alan", "Turing"),
+             (orderId, "ada.lovelace@example.test", "Ada", "Lovelace")],
+            all.Take(2).Select(order => (
+                order.Id,
+                order.CustomerEmail,
+                order.CustomerFirstName,
+                order.CustomerLastName)));
+
+        Assert.Equal(orderId, Assert.Single(await SearchAsync("LOVELACE@ex")).Id);
+
+        // Emails of earlier tests may contain the digits of the id as well.
+        var byId = (await SearchAsync(orderId.ToString())).Select(order => order.Id).ToList();
+        Assert.Contains(orderId, byId);
+        Assert.DoesNotContain(otherId, byId);
+
+        var details = await Host.RunAsync<IOrderService, Result<GetAdminOrderDto>>(service =>
+            service.GetByIdForAdminAsync(orderId, CancellationToken.None));
+        Assert.Equal("ada.lovelace@example.test", details.Value!.CustomerEmail);
+        Assert.Equal("Ada", details.Value.CustomerFirstName);
+        Assert.Equal("Lovelace", details.Value.CustomerLastName);
     }
 }

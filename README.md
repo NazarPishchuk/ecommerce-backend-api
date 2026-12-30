@@ -152,7 +152,16 @@ Refunds are partial, one per rejected seller order, and travel only over RabbitM
 
 ### Administration
 
-- Category management, seller ban/unban/delete, product block/unblock, and read access to all orders.
+- Category management, seller ban/unban/delete, product block/unblock, and read access to all products, orders, stores and users.
+- `GET /api/admin/products` is paged, newest first, and lists every product, also those the public catalog hides: inactive, blocked, without a seller, or of a banned seller. The optional filters `search` (name), `categoryId`, `sellerProfileId` and `status` can be combined. `status` is `active`, `inactive` or `blocked`; each product is in exactly one group, and a blocked product is only `blocked`. A banned seller's product keeps its status and has `isSellerBanned: true`. The details add the description.
+- `GET /api/admin/orders` takes the optional filters `status`, `paymentStatus` and `search` (the exact order id or part of the customer's email). The list and the details carry the customer's email and names; customer and seller responses do not change.
+- `GET /api/admin/sellerprofiles` also returns the owner's email and names and the number of products of each store.
+- `GET /api/admin/users` is paged, newest first, with `search` (email or name) and `sellerBanned`. It also finds a banned user whose store was deleted, who can then be unbanned by user id.
+- `GET /api/admin/dashboard?days=7|30|90` (default 30) covers the last UTC days including today:
+  - `period`: gross revenue and number of paid orders by payment time (whatever was refunded later), the amount of the refunds that succeeded in the period, and a daily series that also contains days without sales. Amounts are in EUR, calculated from the order snapshots.
+  - `current`: products by status, out-of-stock products, stores, banned sellers (also without a store), seller orders waiting for confirmation (of paid orders only), and pending and failed refunds.
+- An invalid filter returns `400` with a code such as `Products.InvalidStatus`, `Orders.InvalidPaymentStatus` or `Dashboard.InvalidDays`.
+- Emails and names in all admin responses come from one place, `IAdminUserDataReader`.
 
 ---
 
@@ -563,12 +572,14 @@ A request that fails model validation (missing or invalid fields, malformed JSON
 | | `PUT /api/products/{id}/image`, `DELETE /api/products/{id}/image` | Seller |
 | | `PATCH /api/products/{id}/activate`, `PATCH /api/products/{id}/deactivate` | Seller |
 | | `PATCH /api/products/{id}/block`, `PATCH /api/products/{id}/unblock` | Admin |
+| | `GET /api/admin/products`, `GET /api/admin/products/{id}` | Admin |
 | **Seller profiles** | `GET /api/sellerprofiles`, `GET /api/sellerprofiles/{id}` | public |
 | | `POST /api/sellerprofiles` | Customer |
 | | `GET /api/sellerprofiles/mine`, `PUT /api/sellerprofiles`, `DELETE /api/sellerprofiles` | Seller |
 | | `GET /api/admin/sellerprofiles`, `DELETE /api/admin/sellerprofiles/{id}` | Admin |
 | | `PATCH /api/admin/sellerprofiles/{id}/ban`, `PATCH /api/admin/sellerprofiles/{id}/unban` | Admin |
 | | `PATCH /api/admin/users/{userId}/unban-seller` | Admin |
+| **Users** | `GET /api/admin/users` | Admin |
 | **Cart** | `GET /api/carts`, `POST /api/carts/items` | Customer |
 | | `PATCH /api/carts/items/{id}/increment`, `PATCH /api/carts/items/{id}/decrement`, `DELETE /api/carts/items/{id}` | Customer |
 | **Orders** | `POST /api/orders` (checkout), `GET /api/orders`, `GET /api/orders/{id}` | Customer (own orders) |
@@ -576,6 +587,7 @@ A request that fails model validation (missing or invalid fields, malformed JSON
 | | `GET /api/seller/orders`, `GET /api/seller/orders/{id}` | Seller |
 | | `PATCH /api/seller/orders/{id}/confirm`, `PATCH /api/seller/orders/{id}/reject` | Seller |
 | | `GET /api/admin/orders`, `GET /api/admin/orders/{id}` | Admin |
+| **Dashboard** | `GET /api/admin/dashboard?days=` | Admin |
 
 **PaymentService:** `POST /api/payments`, `GET /api/payments/{id}` and `GET /api/payments/{id}/refunds/{refundId}` require `X-Internal-Api-Key` with `PAYMENT_INTERNAL_API_KEY`. `POST /api/payments/webhook` uses the provider's HMAC signature instead.
 

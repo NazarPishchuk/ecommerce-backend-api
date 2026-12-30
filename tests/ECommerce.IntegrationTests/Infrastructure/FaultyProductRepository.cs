@@ -69,6 +69,15 @@ public sealed class FaultyProductRepository(
         CancellationToken cancellationToken) =>
         inner.GetCatalogPageAsync(filter, page, cancellationToken);
 
+    public Task<PagedResult<GetAdminProductListDto>> GetAdminPageAsync(
+        AdminProductFilter filter,
+        PageRequest page,
+        CancellationToken cancellationToken) =>
+        inner.GetAdminPageAsync(filter, page, cancellationToken);
+
+    public Task<GetAdminProductDto?> GetAdminByIdAsync(int id, CancellationToken cancellationToken) =>
+        inner.GetAdminByIdAsync(id, cancellationToken);
+
     public Task<Product?> GetByIdAsync(int id, CancellationToken cancellationToken) =>
         inner.GetByIdAsync(id, cancellationToken);
 

@@ -104,6 +104,9 @@ public sealed class ApiTestHost : IAsyncDisposable
         services.AddScoped<IOrderRepository, OrderRepository>();
         services.AddScoped<IOutboxWriter, OutboxWriter>();
         services.AddScoped<IOrderService, OrderService>();
+        services.AddScoped<IAdminUserDataReader, AdminUserDataReader>();
+        services.AddScoped<IDashboardRepository, DashboardRepository>();
+        services.AddScoped<IDashboardService, DashboardService>();
         services.AddScoped<IOrderPaymentService, OrderPaymentService>();
         services.AddScoped<PaymentEventHandler>();
         services.AddScoped<RefundEventHandler>();

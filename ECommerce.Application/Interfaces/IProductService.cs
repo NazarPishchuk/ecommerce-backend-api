@@ -18,6 +18,18 @@ public interface IProductService
         int id, 
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// A page of all products, also hidden ones. Fails with a validation
+    /// error if a query parameter is invalid.
+    /// </summary>
+    Task<Result<PagedResult<GetAdminProductListDto>>> GetAllForAdminAsync(
+        GetAdminProductsQuery query,
+        CancellationToken cancellationToken);
+
+    Task<Result<GetAdminProductDto>> GetByIdForAdminAsync(
+        int id,
+        CancellationToken cancellationToken);
+
     Task<Result<IReadOnlyList<GetSellerProductDto>>> GetAllMineAsync(
         string userId, 
         CancellationToken cancellationToken);

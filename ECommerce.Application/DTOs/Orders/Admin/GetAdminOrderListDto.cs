@@ -6,6 +6,9 @@ public class GetAdminOrderListDto
 {
     public int Id { get; set; }
     public string UserId { get; set; } = null!;
+    public string CustomerEmail { get; set; } = null!;
+    public string CustomerFirstName { get; set; } = null!;
+    public string CustomerLastName { get; set; } = null!;
     public OrderStatus Status { get; set; }
     public OrderPaymentStatus PaymentStatus { get; set; }
     public decimal TotalAmount { get; set; }

@@ -67,7 +67,8 @@ public class SellerProfileRepository(ECommerceDbContext dbContext) : ISellerProf
                 StoreName = sellerProfile.StoreName,
                 Description = sellerProfile.Description,
                 CreatedAt = sellerProfile.CreatedAt,
-                IsBanned = user.IsSellerBanned
+                IsBanned = user.IsSellerBanned,
+                ProductCount = sellerProfile.Products.Count()
             })
             .ToListAsync(cancellationToken);
     }

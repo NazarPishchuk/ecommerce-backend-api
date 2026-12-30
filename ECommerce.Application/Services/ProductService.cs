@@ -265,6 +265,75 @@ public class ProductService(IUnitOfWork unitOfWork,
         return Result<GetProductDto>.Success(productDto);
     }
 
+    public async Task<Result<PagedResult<GetAdminProductListDto>>> GetAllForAdminAsync(
+        GetAdminProductsQuery query,
+        CancellationToken cancellationToken)
+    {
+        var page = PageRequest.Create(query.Page, query.PageSize);
+
+        if (page.IsFailure)
+        {
+            return Result<PagedResult<GetAdminProductListDto>>.Failure(page.Error!);
+        }
+
+        // The filters shared with the public catalog follow its rules.
+        var catalogFilter = CreateCatalogFilter(new GetProductsQuery
+        {
+            Search = query.Search,
+            CategoryId = query.CategoryId,
+            SellerProfileId = query.SellerProfileId
+        });
+
+        if (catalogFilter.IsFailure)
+        {
+            return Result<PagedResult<GetAdminProductListDto>>.Failure(catalogFilter.Error!);
+        }
+
+        AdminProductStatus? status = null;
+
+        if (query.Status is not null)
+        {
+            if (!EnumNames.TryParse<AdminProductStatus>(query.Status, out var parsed))
+            {
+                return Result<PagedResult<GetAdminProductListDto>>.Failure(new Error(
+                    "Products.InvalidStatus",
+                    ErrorType.Validation,
+                    $"Status must be one of: {EnumNames.List<AdminProductStatus>()}."));
+            }
+
+            status = parsed;
+        }
+
+        var products = await productRepository.GetAdminPageAsync(
+            new AdminProductFilter(
+                catalogFilter.Value!.Search,
+                catalogFilter.Value.CategoryId,
+                catalogFilter.Value.SellerProfileId,
+                status),
+            page.Value!,
+            cancellationToken);
+
+        return Result<PagedResult<GetAdminProductListDto>>.Success(products);
+    }
+
+    public async Task<Result<GetAdminProductDto>> GetByIdForAdminAsync(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var product = await productRepository.GetAdminByIdAsync(id, cancellationToken);
+
+        if (product is null)
+        {
+            return Result<GetAdminProductDto>.Failure(
+                new Error(
+                    "Product.NotFound",
+                    ErrorType.NotFound,
+                    "Product with this id was not found."));
+        }
+
+        return Result<GetAdminProductDto>.Success(product);
+    }
+
     public async Task<Result<IReadOnlyList<GetSellerProductDto>>> GetAllMineAsync(
         string userId, 
         CancellationToken cancellationToken)

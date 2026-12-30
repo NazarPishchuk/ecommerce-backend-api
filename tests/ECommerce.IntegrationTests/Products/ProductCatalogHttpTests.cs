@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
+using ECommerce.Application.Authorization;
 using ECommerce.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
 
 namespace ECommerce.IntegrationTests.Products;
 
@@ -89,5 +91,112 @@ public sealed class ProductCatalogHttpTests(SqlServerFixture sqlServer)
         }
         else
             Assert.Equal(code, json.RootElement.GetProperty("code").GetString());
+    }
+
+    /// <summary>
+    /// One product per case the public catalog hides, plus a visible one,
+    /// in one category. Returns the category and the ids by case.
+    /// </summary>
+    private async Task<(CatalogSeed Seed, Dictionary<string, int> Ids)> SeedHiddenProductsAsync()
+    {
+        // The blocked product is still active: blocking does not change that.
+        var seed = await Host.SeedCatalogAsync(
+        [
+            new("Visible", 10m),
+            new("Inactive", 10m, IsActive: false),
+            new("Blocked", 10m, IsBlocked: true),
+            new("Detached", 10m, IsActive: false)
+        ]);
+        var banned = await Host.SeedCatalogAsync([new("Banned", 10m)], seed.CategoryId);
+
+        await Host.SetSellerBannedAsync(banned.SellerId, banned: true);
+        await Host.QueryAsync(db => db.Products
+            .Where(product => product.Id == seed.ProductIds[3])
+            .ExecuteUpdateAsync(setters => setters.SetProperty(
+                product => product.SellerProfileId,
+                (int?)null)));
+
+        return (seed, new Dictionary<string, int>
+        {
+            ["visible"] = seed.ProductIds[0],
+            ["inactive"] = seed.ProductIds[1],
+            ["blocked"] = seed.ProductIds[2],
+            ["detached"] = seed.ProductIds[3],
+            ["banned"] = banned.ProductIds[0]
+        });
+    }
+
+    private async Task<List<JsonElement>> GetAdminItemsAsync(HttpClient admin, string query)
+    {
+        var response = await admin.GetAsync($"/api/admin/products?{query}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        return json.RootElement.GetProperty("items").EnumerateArray()
+            .Select(item => item.Clone())
+            .ToList();
+    }
+
+    private HttpClient CreateAdminClient(string userId)
+    {
+        CreateClient().Dispose();
+        return _api!.CreateClientFor(userId, AppRoles.Admin);
+    }
+
+    [Fact]
+    public async Task AdminList_ContainsHiddenProducts_NewestFirst()
+    {
+        var (seed, ids) = await SeedHiddenProductsAsync();
+
+        var items = await GetAdminItemsAsync(
+            CreateAdminClient(seed.SellerId),
+            $"categoryId={seed.CategoryId}");
+
+        Assert.Equal(
+            ids.Values.OrderDescending(),
+            items.Select(item => item.GetProperty("id").GetInt32()));
+
+        JsonElement Item(string name) =>
+            items.Single(item => item.GetProperty("id").GetInt32() == ids[name]);
+
+        Assert.False(Item("inactive").GetProperty("isActive").GetBoolean());
+        Assert.True(Item("blocked").GetProperty("isBlocked").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, Item("detached").GetProperty("sellerProfileId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, Item("detached").GetProperty("storeName").ValueKind);
+        Assert.False(Item("detached").GetProperty("isSellerBanned").GetBoolean());
+        Assert.True(Item("banned").GetProperty("isSellerBanned").GetBoolean());
+        Assert.False(Item("visible").GetProperty("isSellerBanned").GetBoolean());
+        Assert.Equal(seed.StoreName, Item("visible").GetProperty("storeName").GetString());
+    }
+
+    [Theory]
+    [InlineData("active", "banned", "visible")]
+    [InlineData("inactive", "detached", "inactive")]
+    [InlineData("blocked", "blocked")]
+    public async Task AdminList_FiltersByStatus(string status, params string[] expected)
+    {
+        var (seed, ids) = await SeedHiddenProductsAsync();
+
+        var items = await GetAdminItemsAsync(
+            CreateAdminClient(seed.SellerId),
+            $"categoryId={seed.CategoryId}&status={status}");
+
+        Assert.Equal(
+            expected.Select(name => ids[name]),
+            items.Select(item => item.GetProperty("id").GetInt32()));
+    }
+
+    [Theory]
+    [InlineData("status=hidden", "Products.InvalidStatus")]
+    [InlineData("status=0", "Products.InvalidStatus")]
+    [InlineData("categoryId=0", "Products.InvalidCategoryId")]
+    public async Task AdminList_InvalidFilter_Returns400(string query, string code)
+    {
+        var shop = await Host.SeedShopAsync();
+
+        var response = await CreateAdminClient(shop.SellerId).GetAsync($"/api/admin/products?{query}");
+
+        await ApiClientExtensions.AssertProblemAsync(response, HttpStatusCode.BadRequest, code);
     }
 }

@@ -40,8 +40,15 @@ public class OrderMappingProfile : Profile
                 dest => dest.CreatedAt,
                 opt => opt.MapFrom(src => src.Order.CreatedAt));
 
-        CreateMap<Order, GetAdminOrderListDto>();
+        // The order service adds the customer (see IAdminUserDataReader).
+        CreateMap<Order, GetAdminOrderListDto>()
+            .ForMember(dest => dest.CustomerEmail, opt => opt.Ignore())
+            .ForMember(dest => dest.CustomerFirstName, opt => opt.Ignore())
+            .ForMember(dest => dest.CustomerLastName, opt => opt.Ignore());
 
-        CreateMap<Order, GetAdminOrderDto>();
+        CreateMap<Order, GetAdminOrderDto>()
+            .ForMember(dest => dest.CustomerEmail, opt => opt.Ignore())
+            .ForMember(dest => dest.CustomerFirstName, opt => opt.Ignore())
+            .ForMember(dest => dest.CustomerLastName, opt => opt.Ignore());
     }
 }

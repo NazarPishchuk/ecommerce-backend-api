@@ -13,4 +13,13 @@ public class GetAdminSellerProfileDto
     public DateTime CreatedAt { get; set; }
 
     public bool IsBanned { get; set; }
+
+    public string OwnerEmail { get; set; } = null!;
+
+    public string OwnerFirstName { get; set; } = null!;
+
+    public string OwnerLastName { get; set; } = null!;
+
+    /// <summary>All products of the store, also inactive and blocked ones.</summary>
+    public int ProductCount { get; set; }
 }

@@ -17,6 +17,17 @@ public interface IProductRepository
         PageRequest page,
         CancellationToken cancellationToken);
 
+    /// <summary>A page of all products, also hidden ones, newest first.</summary>
+    Task<PagedResult<GetAdminProductListDto>> GetAdminPageAsync(
+        AdminProductFilter filter,
+        PageRequest page,
+        CancellationToken cancellationToken);
+
+    /// <summary>Any product, also a hidden one.</summary>
+    Task<GetAdminProductDto?> GetAdminByIdAsync(
+        int id,
+        CancellationToken cancellationToken);
+
     Task<Product?> GetByIdAsync(
         int id, 
         CancellationToken cancellationToken);

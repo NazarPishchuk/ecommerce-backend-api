@@ -70,8 +70,12 @@ public interface IOrderService
         string userId,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// A page of all orders. Fails with a validation error if a query
+    /// parameter is invalid.
+    /// </summary>
     Task<Result<PagedResult<GetAdminOrderListDto>>> GetAllForAdminAsync(
-        PageQuery query,
+        GetAdminOrdersQuery query,
         CancellationToken cancellationToken);
 
     Task<Result<GetAdminOrderDto>> GetByIdForAdminAsync(
