@@ -118,6 +118,7 @@ public class SellerProfileService(ISellerProfileRepository sellerProfileReposito
 
         var deleteResult = await DeleteSellerProfileDataAsync(
             sellerProfile,
+            removeSellerRole: true,
             cancellationToken);
 
         if (deleteResult.IsFailure)
@@ -168,21 +169,33 @@ public class SellerProfileService(ISellerProfileRepository sellerProfileReposito
         await using var transaction =
             await unitOfWork.BeginTransactionAsync(cancellationToken);
 
-        var deleteResult = await DeleteSellerProfileDataAsync(
-            sellerProfile,
-            cancellationToken);
-
-        if (deleteResult.IsFailure)
-        {
-            return deleteResult;
-        }
-
+        // First, because it locks the user row until this transaction ends:
+        // unban locks the same row first, so the ban state read next is final.
         var tokenVersionResult = await identityService.IncrementTokenVersionAsync(
             sellerProfile.UserId);
 
         if (tokenVersionResult.IsFailure)
         {
             return tokenVersionResult;
+        }
+
+        var sellerBanResult = await identityService.IsSellerBannedAsync(
+            sellerProfile.UserId);
+
+        if (sellerBanResult.IsFailure)
+        {
+            return Result.Failure(sellerBanResult.Error!);
+        }
+
+        // The ban already removed the Seller role.
+        var deleteResult = await DeleteSellerProfileDataAsync(
+            sellerProfile,
+            removeSellerRole: !sellerBanResult.Value,
+            cancellationToken);
+
+        if (deleteResult.IsFailure)
+        {
+            return deleteResult;
         }
 
         await transaction.CommitAsync(cancellationToken);
@@ -192,6 +205,7 @@ public class SellerProfileService(ISellerProfileRepository sellerProfileReposito
 
     private async Task<Result> DeleteSellerProfileDataAsync(
         SellerProfile sellerProfile,
+        bool removeSellerRole,
         CancellationToken cancellationToken)
     {
         // Checkout must update stock on an active seller product before creating a SellerOrder.
@@ -214,13 +228,16 @@ public class SellerProfileService(ISellerProfileRepository sellerProfileReposito
             sellerProfile.Id,
             cancellationToken);
 
-        var roleResult = await identityService.RemoveFromRoleAsync(
-            sellerProfile.UserId,
-            AppRoles.Seller);
-
-        if (roleResult.IsFailure)
+        if (removeSellerRole)
         {
-            return roleResult;
+            var roleResult = await identityService.RemoveFromRoleAsync(
+                sellerProfile.UserId,
+                AppRoles.Seller);
+
+            if (roleResult.IsFailure)
+            {
+                return roleResult;
+            }
         }
 
         sellerProfileRepository.Remove(sellerProfile);
@@ -364,7 +381,6 @@ public class SellerProfileService(ISellerProfileRepository sellerProfileReposito
         int id,
         CancellationToken cancellationToken)
     {
-
         var sellerProfile = await sellerProfileRepository.GetByIdAsync(
             id,
             cancellationToken);
@@ -377,28 +393,60 @@ public class SellerProfileService(ISellerProfileRepository sellerProfileReposito
                 "Seller profile was not found."));
         }
 
+        return await UnbanSellerByUserIdAsync(
+            sellerProfile.UserId,
+            cancellationToken);
+    }
+
+    public async Task<Result> UnbanSellerByUserIdAsync(
+        string userId,
+        CancellationToken cancellationToken)
+    {
         await using var transaction =
             await unitOfWork.BeginTransactionAsync(cancellationToken);
 
-        var unbanResult = await identityService.UnbanSellerAsync(sellerProfile.UserId);
+        var sellerBanResult = await identityService.IsSellerBannedAsync(userId);
+
+        if (sellerBanResult.IsFailure)
+        {
+            return Result.Failure(sellerBanResult.Error!);
+        }
+
+        // Nothing to lift: repeating an unban changes nothing.
+        if (!sellerBanResult.Value)
+        {
+            return Result.Success();
+        }
+
+        // The first write, because it locks the user row until this transaction ends:
+        // admin deletion locks the same row first, so the profile read next
+        // cannot be deleted by it before this commit.
+        var unbanResult = await identityService.UnbanSellerAsync(userId);
 
         if (unbanResult.IsFailure)
         {
             return unbanResult;
         }
 
-        var roleResult = await identityService.AddToRoleAsync(
-            sellerProfile.UserId,
-            AppRoles.Seller);
+        var sellerProfile = await sellerProfileRepository.GetByUserIdAsNoTrackingAsync(
+            userId,
+            cancellationToken);
 
-        if (roleResult.IsFailure)
+        // Without a store the user only becomes able to create a new one.
+        if (sellerProfile is not null)
         {
-            return roleResult;
+            var roleResult = await identityService.AddToRoleAsync(
+                userId,
+                AppRoles.Seller);
+
+            if (roleResult.IsFailure)
+            {
+                return roleResult;
+            }
         }
 
         var tokenVersionResult =
-            await identityService.IncrementTokenVersionAsync(
-                sellerProfile.UserId);
+            await identityService.IncrementTokenVersionAsync(userId);
 
         if (tokenVersionResult.IsFailure)
         {

@@ -9,6 +9,16 @@ public sealed class IdentityService(
                 UserManager<ApplicationUser> userManager,
                 SignInManager<ApplicationUser> signInManager) : IIdentityService
 {
+    private static readonly Error ConcurrencyConflict = new(
+        IdentityErrorCodes.ConcurrencyConflict,
+        ErrorType.Conflict,
+        "The user was changed by another request. Please try again.");
+
+    /// <summary>Another request updated the user after it was read here.</summary>
+    private static bool IsConcurrencyFailure(IdentityResult result) =>
+        result.Errors.Any(error =>
+            error.Code == nameof(IdentityErrorDescriber.ConcurrencyFailure));
+
     public async Task<bool> EmailExistsAsync(string email)
     {
         var user = await userManager.FindByEmailAsync(email);
@@ -221,6 +231,11 @@ public sealed class IdentityService(
 
         if (!roleResult.Succeeded)
         {
+            if (IsConcurrencyFailure(roleResult))
+            {
+                return Result.Failure(ConcurrencyConflict);
+            }
+
             var errorMessage = string.Join(
                 "; ",
                 roleResult.Errors.Select(error => error.Description));
@@ -255,6 +270,11 @@ public sealed class IdentityService(
 
         if (!roleResult.Succeeded)
         {
+            if (IsConcurrencyFailure(roleResult))
+            {
+                return Result.Failure(ConcurrencyConflict);
+            }
+
             var errorMessage = string.Join(
                 "; ",
                 roleResult.Errors.Select(error => error.Description));
@@ -316,6 +336,11 @@ public sealed class IdentityService(
 
         if (!updateResult.Succeeded)
         {
+            if (IsConcurrencyFailure(updateResult))
+            {
+                return Result.Failure(ConcurrencyConflict);
+            }
+
             var errors = string.Join(
                 "; ",
                 updateResult.Errors.Select(error => error.Description));
@@ -393,6 +418,11 @@ public sealed class IdentityService(
 
         if (!updateResult.Succeeded)
         {
+            if (IsConcurrencyFailure(updateResult))
+            {
+                return Result.Failure(ConcurrencyConflict);
+            }
+
             var errors = string.Join(
                 "; ",
                 updateResult.Errors.Select(error => error.Description));

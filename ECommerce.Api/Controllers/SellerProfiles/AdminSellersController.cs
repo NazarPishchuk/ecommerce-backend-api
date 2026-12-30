@@ -78,4 +78,22 @@ public class AdminSellersController(ISellerProfileService sellerProfileService) 
 
         return NoContent();
     }
+
+    /// <summary>Also works after the seller's store was deleted.</summary>
+    [HttpPatch("/api/admin/users/{userId}/unban-seller")]
+    public async Task<IActionResult> UnbanSellerByUserIdAsync(
+        string userId,
+        CancellationToken cancellationToken)
+    {
+        var result = await sellerProfileService.UnbanSellerByUserIdAsync(
+            userId,
+            cancellationToken);
+
+        if (result.IsFailure)
+        {
+            return MapError(result.Error!);
+        }
+
+        return NoContent();
+    }
 }
