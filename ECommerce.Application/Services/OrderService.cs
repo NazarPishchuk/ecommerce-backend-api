@@ -161,7 +161,9 @@ public class OrderService(
                 "Cart changed during checkout. Please refresh it and try again."));
         }
 
-        foreach (var cartItem in cart.CartItems)
+        // Same product order as when stock is returned, so that transactions
+        // sharing several products lock them in the same order.
+        foreach (var cartItem in cart.CartItems.OrderBy(item => item.ProductId))
         {
             var stockUpdated =
                 await productRepository.TryDecreaseStockAsync(
