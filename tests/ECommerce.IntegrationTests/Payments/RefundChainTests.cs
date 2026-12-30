@@ -233,6 +233,26 @@ public sealed class RefundChainTests(SqlServerFixture sqlServer) : IAsyncLifetim
     }
 
     [Fact]
+    public async Task PaymentMadeBeforeAProviderRestart_CanBeRefunded()
+    {
+        var payment = await PayAsync(100m);
+        var refundId = Guid.NewGuid();
+        await _provider.DisposeAsync();
+        _provider = CreateProvider();
+
+        var result = await _db.UseServiceAsync(
+            CreateProviderClient(PaymentServiceFactory.ProviderApiKey),
+            _clock,
+            service => service.RequestRefundAsync(payment.Id, refundId, 40m, "EUR"));
+
+        Assert.Equal(RefundRequestStatus.Created, result.Status);
+        Assert.Equal(RefundStatus.Succeeded, result.Refund!.Status);
+        var providerRefund = Assert.Single(await ProviderRefundsAsync(payment));
+        Assert.Equal(refundId, providerRefund.RefundId);
+        Assert.Equal(40m, providerRefund.Amount);
+    }
+
+    [Fact]
     public async Task PaymentUnknownToTheProvider_KeepsTheRefundPending()
     {
         // For example a payment made before the provider persisted its state.
