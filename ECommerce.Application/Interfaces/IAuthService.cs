@@ -1,4 +1,5 @@
-﻿using ECommerce.Application.DTOs.Authentication;
+﻿using ECommerce.Application.Authentication;
+using ECommerce.Application.DTOs.Authentication;
 using ECommerce.Application.Results;
 
 namespace ECommerce.Application.Interfaces;
@@ -8,8 +9,33 @@ public interface IAuthService
     Task<Result<RegisterResponse>> RegisterAsync(
         RegisterRequest request, 
         CancellationToken cancellationToken);
-    Task<Result<LoginResponse>> LoginAsync(
-        LoginRequest request);
+
+    /// <summary>
+    /// Starts a session. The session of <paramref name="currentRefreshToken"/>,
+    /// the one this browser used before, ends if the login succeeds.
+    /// </summary>
+    Task<Result<AuthSession>> LoginAsync(
+        LoginRequest request,
+        string? currentRefreshToken,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Replaces the refresh token. Fails only if the token itself cannot be
+    /// used; an infrastructure error is thrown instead.
+    /// </summary>
+    Task<Result<AuthSession>> RefreshAsync(
+        string? refreshToken,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Ends only the session of this token. The user's other sessions and
+    /// token version do not change.
+    /// </summary>
+    Task LogoutAsync(
+        string? refreshToken);
+
+    Task<Result<CurrentUserDto>> GetCurrentUserAsync(
+        string userId);
     Task<Result> ConfirmEmailAsync(
         string userId, 
         string token);

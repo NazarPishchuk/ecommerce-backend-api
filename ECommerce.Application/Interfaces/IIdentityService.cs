@@ -1,4 +1,5 @@
-﻿using ECommerce.Application.Results;
+﻿using ECommerce.Application.DTOs.Authentication;
+using ECommerce.Application.Results;
 
 namespace ECommerce.Application.Interfaces;
 
@@ -35,6 +36,9 @@ public interface IIdentityService
         string role);
 
     Task<Result<string>> GetEmailAsync(
+        string userId);
+
+    Task<Result<CurrentUserDto>> GetCurrentUserAsync(
         string userId);
 
     Task<Result<int>> GetTokenVersionAsync(

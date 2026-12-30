@@ -57,6 +57,9 @@ builder.Services
     .Validate(
         options => !string.IsNullOrWhiteSpace(options.FromEmail),
         "Email FromEmail is required.")
+    .Validate(
+        options => options.HasValidStorefrontUrl(),
+        "Email StorefrontUrl must be an absolute http(s) URL.")
     .ValidateOnStart();
 
 builder.Services.AddHostedService<EmailConfirmationRequestedConsumer>();

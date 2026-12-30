@@ -191,7 +191,19 @@ builder.Services.AddScoped<IUnitOfWork>(sp =>
 
 builder.Services.AddScoped<IIdentityService, IdentityService>();
 
+builder.Services.AddScoped<IRefreshTokenRepository, RefreshTokenRepository>();
+
 builder.Services.AddScoped<IAuthService, AuthService>();
+
+var authSessionOptions = builder.Configuration
+    .GetSection(AuthSessionOptions.SectionName)
+    .Get<AuthSessionOptions>()
+    ?? new AuthSessionOptions();
+
+if (authSessionOptions.Lifetime <= TimeSpan.Zero)
+    throw new InvalidOperationException("Auth session lifetime must be positive.");
+
+builder.Services.AddSingleton(authSessionOptions);
 
 builder.Services.AddScoped<ISellerProfileService, SellerProfileService>();
 

@@ -16,7 +16,8 @@ public static class CorsExtensions
     {
         var origins = ReadAllowedOrigins(configuration.GetSection(OriginsKey));
 
-        // No AllowCredentials: clients send a bearer token, not cookies.
+        // No AllowCredentials: clients send a bearer token. The refresh token
+        // cookie works only where the store and the API share one origin.
         return services.AddCors(options => options.AddPolicy(FrontendPolicy, policy => policy
             .WithOrigins(origins)
             .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE")

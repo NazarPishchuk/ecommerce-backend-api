@@ -32,6 +32,7 @@ public class ECommerceDbContext : IdentityDbContext<ApplicationUser>, IUnitOfWor
     public DbSet<OutboxMessage> OutboxMessages { get; set; }
     public DbSet<SellerOrder> SellerOrders { get; set; }
     public DbSet<InboxMessage> InboxMessages { get; set; }
+    public DbSet<RefreshToken> RefreshTokens { get; set; }
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

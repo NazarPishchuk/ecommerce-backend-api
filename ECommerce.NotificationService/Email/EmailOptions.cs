@@ -15,5 +15,10 @@ public sealed class EmailOptions
     public string FromEmail { get; init; } = null!;
     public string FromName { get; init; } = null!;
 
-    public string ApplicationUrl { get; init; } = null!;
+    /// <summary>Browser-facing address of the store, used in the links of emails.</summary>
+    public string StorefrontUrl { get; init; } = null!;
+
+    public bool HasValidStorefrontUrl() =>
+        Uri.TryCreate(StorefrontUrl, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
 }
