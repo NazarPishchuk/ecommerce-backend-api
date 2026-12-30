@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using ECommerce.Api.Controllers;
 using ECommerce.Application.DTOs.Authentication;
+using ECommerce.Domain.Entities;
 using ECommerce.Infrastructure.Identity;
 using ECommerce.Infrastructure.Persistence;
 using ECommerce.Infrastructure.Persistence.Seeding;
@@ -17,7 +18,7 @@ using Microsoft.Extensions.Options;
 namespace ECommerce.IntegrationTests.Seeding;
 
 /// <summary>
-/// Demo accounts through the real startup of the Api: migrations, roles and
+/// Demo accounts and catalog through the real startup of the Api: migrations, roles and
 /// then demo data. Every test uses its own, initially missing database.
 /// </summary>
 [Collection(SqlServerCollection.Name)]
@@ -30,7 +31,7 @@ public sealed class DemoDataSeederTests(SqlServerFixture sqlServer) : IDisposabl
     public void Dispose() => _apis.ForEach(api => api.Dispose());
 
     [Fact]
-    public async Task Enabled_CreatesUsableAccountsOnce_AndKeepsLaterChanges()
+    public async Task Enabled_CreatesUsableAccountsAndCatalogOnce_AndKeepsLaterChanges()
     {
         var database = sqlServer.CreateConnectionString("DemoData");
         var api = Start(database, Enabled(Password));
@@ -56,6 +57,26 @@ public sealed class DemoDataSeederTests(SqlServerFixture sqlServer) : IDisposabl
             return true;
         });
 
+        Assert.Equal(
+            [
+                "Haven Living / Furniture: 4",
+                "Haven Living / Home Decor: 4",
+                "Haven Living / Kitchen: 4",
+                "Urban Thread / Clothing: 4",
+                "Urban Thread / Fashion Accessories: 4",
+                "Urban Thread / Footwear: 4",
+                "Voltix / Audio: 4",
+                "Voltix / Computer Accessories: 4",
+                "Voltix / Smart Devices: 4"
+            ],
+            await DescribeCatalogAsync(api));
+
+        var products = await ProductsAsync(api);
+        Assert.All(products, product => Assert.True(product is { IsActive: true, IsBlocked: false }));
+        Assert.Equal(36, products.Select(product => product.ImageUrl).Distinct().Count());
+        Assert.Equal(4, products.Count(product => product.Quantity is >= 1 and <= 5));
+        Assert.Equal(2, products.Count(product => product.Quantity == 0));
+
         await LoginAsync(api, DemoAccounts.Customer.Email);
         var token = await LoginAsync(api, DemoAccounts.TechSeller.Email);
 
@@ -71,8 +92,24 @@ public sealed class DemoDataSeederTests(SqlServerFixture sqlServer) : IDisposabl
             await db.Users
                 .Where(user => user.Id == DemoAccounts.TechSeller.UserId)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.TokenVersion, 7));
+
+            var changed = await db.Products.OrderBy(product => product.Id).Take(3).ToListAsync();
+            changed[0].Name = "Renamed product";
+            changed[0].Description = "Changed by the seller.";
+            changed[0].Price = 1.23m;
+            changed[0].Quantity = 0;
+            changed[1].IsBlocked = true;
+            changed[2].IsActive = false;
+
+            var audio = await db.Categories.SingleAsync(category => category.Name == "Audio");
+            audio.Name = "Sound";
+            audio.NormalizedName = "SOUND";
+            await db.SaveChangesAsync();
             return true;
         });
+
+        var changedProducts = await ProductsAsync(api);
+        var changedCategories = await CategoriesAsync(api);
 
         var restarted = Start(database, Enabled("Another-Passw0rd!"));
 
@@ -90,15 +127,19 @@ public sealed class DemoDataSeederTests(SqlServerFixture sqlServer) : IDisposabl
             .Select(user => user.TokenVersion)
             .SingleAsync()));
         await LoginAsync(restarted, DemoAccounts.TechSeller.Email);
+        Assert.Equivalent(changedProducts, await ProductsAsync(restarted), strict: true);
+        Assert.Equivalent(changedCategories, await CategoriesAsync(restarted), strict: true);
     }
 
     [Fact]
-    public async Task Disabled_CreatesNothing_AndEnabledLeavesAnUnrelatedUserUnchanged()
+    public async Task Disabled_CreatesNothing_AndEnabledLeavesUnrelatedDataUnchanged()
     {
         var database = sqlServer.CreateConnectionString("DemoData");
         var disabled = Start(database);
 
         Assert.Empty(await DescribeUsersAsync(disabled));
+        Assert.Empty(await ProductsAsync(disabled));
+        Assert.Empty(await CategoriesAsync(disabled));
 
         await using (var scope = disabled.Services.CreateAsyncScope())
         {
@@ -116,6 +157,22 @@ public sealed class DemoDataSeederTests(SqlServerFixture sqlServer) : IDisposabl
             Assert.True(created.Succeeded);
         }
 
+        // An existing category with another spelling, and a product in it.
+        await QueryAsync(disabled, async db =>
+        {
+            db.Products.Add(new Product
+            {
+                Name = "Unrelated product",
+                Description = "Not part of the demo catalog.",
+                Price = 5m,
+                Quantity = 1,
+                Category = new Category { Name = "CLOTHING", NormalizedName = "CLOTHING" }
+            });
+            return await db.SaveChangesAsync();
+        });
+
+        var unrelatedProduct = Assert.Single(await ProductsAsync(disabled));
+
         var before = await UnrelatedUserAsync(disabled);
         var enabled = Start(database, Enabled(Password));
 
@@ -131,8 +188,68 @@ public sealed class DemoDataSeederTests(SqlServerFixture sqlServer) : IDisposabl
             ],
             await DescribeUsersAsync(enabled));
 
+        // Without the tech store the other two sellers still get their products.
+        Assert.Equal(
+            [
+                "Haven Living / Furniture: 4",
+                "Haven Living / Home Decor: 4",
+                "Haven Living / Kitchen: 4",
+                "Urban Thread / CLOTHING: 4",
+                "Urban Thread / Fashion Accessories: 4",
+                "Urban Thread / Footwear: 4",
+                "none / CLOTHING: 1"
+            ],
+            await DescribeCatalogAsync(enabled));
+        Assert.Equal(6, (await CategoriesAsync(enabled)).Count);
+        Assert.Equivalent(
+            unrelatedProduct,
+            (await ProductsAsync(enabled)).Single(product => product.Id == unrelatedProduct.Id),
+            strict: true);
+
         static Task<ApplicationUser> UnrelatedUserAsync(WebApplicationFactory<ProductsController> api) =>
             QueryAsync(api, db => db.Users.AsNoTracking().SingleAsync(user => user.Email == "tech@demo.example"));
+    }
+
+    [Fact]
+    public async Task BannedSellerAndDeletedStore_GetNoProductsOnRestart()
+    {
+        var database = sqlServer.CreateConnectionString("DemoData");
+        var api = Start(database, Enabled(Password));
+
+        await QueryAsync(api, async db =>
+        {
+            // A banned seller whose products were never created.
+            var fashionStoreId = await StoreIdAsync(db, DemoAccounts.FashionSeller);
+            await db.Products
+                .Where(product => product.SellerProfileId == fashionStoreId)
+                .ExecuteDeleteAsync();
+            await db.Users
+                .Where(user => user.Id == DemoAccounts.FashionSeller.UserId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsSellerBanned, true));
+
+            // Deleting a store deactivates and detaches its products.
+            var homeStoreId = await StoreIdAsync(db, DemoAccounts.HomeSeller);
+            await db.Products
+                .Where(product => product.SellerProfileId == homeStoreId)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(product => product.IsActive, false)
+                    .SetProperty(product => product.SellerProfileId, (int?)null));
+            await db.SellerProfiles.Where(store => store.Id == homeStoreId).ExecuteDeleteAsync();
+            return true;
+        });
+
+        var before = await ProductsAsync(api);
+        Assert.Equal(24, before.Count);
+
+        var restarted = Start(database, Enabled(Password));
+
+        Assert.Equivalent(before, await ProductsAsync(restarted), strict: true);
+
+        static Task<int> StoreIdAsync(ECommerceDbContext db, DemoAccount seller) =>
+            db.SellerProfiles
+                .Where(store => store.UserId == seller.UserId)
+                .Select(store => store.Id)
+                .SingleAsync();
     }
 
     [Fact]
@@ -181,6 +298,29 @@ public sealed class DemoDataSeederTests(SqlServerFixture sqlServer) : IDisposabl
 
         return await query(scope.ServiceProvider.GetRequiredService<ECommerceDbContext>());
     }
+
+    private static Task<List<Product>> ProductsAsync(WebApplicationFactory<ProductsController> api) =>
+        QueryAsync(api, db => db.Products.AsNoTracking().OrderBy(product => product.Id).ToListAsync());
+
+    private static Task<List<Category>> CategoriesAsync(WebApplicationFactory<ProductsController> api) =>
+        QueryAsync(api, db => db.Categories.AsNoTracking().OrderBy(category => category.Id).ToListAsync());
+
+    /// <summary>The number of products in the database by store and category.</summary>
+    private static Task<List<string>> DescribeCatalogAsync(WebApplicationFactory<ProductsController> api) =>
+        QueryAsync(api, async db =>
+        {
+            var products = await db.Products
+                .AsNoTracking()
+                .Include(product => product.Category)
+                .Include(product => product.SellerProfile)
+                .ToListAsync();
+
+            return products
+                .GroupBy(product => $"{product.SellerProfile?.StoreName ?? "none"} / {product.Category.Name}")
+                .Select(group => $"{group.Key}: {group.Count()}")
+                .Order(StringComparer.Ordinal)
+                .ToList();
+        });
 
     /// <summary>Every user in the database with all roles and stores, by email.</summary>
     private static Task<List<string>> DescribeUsersAsync(WebApplicationFactory<ProductsController> api) =>
