@@ -16,11 +16,11 @@ public static class ApiClientExtensions
     public static HttpClient CreateClientFor(
         this WebApplicationFactory<ProductsController> api,
         string userId,
-        string role)
+        params string[] roles)
     {
         var token = api.Services
             .GetRequiredService<IJwtTokenGenerator>()
-            .GenerateToken(userId, $"{userId}@example.test", [role], tokenVersion: 0);
+            .GenerateToken(userId, $"{userId}@example.test", roles, tokenVersion: 0);
 
         var client = api.CreateClient();
         client.DefaultRequestHeaders.Authorization =
