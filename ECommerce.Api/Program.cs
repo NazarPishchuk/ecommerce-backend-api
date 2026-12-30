@@ -465,6 +465,10 @@ app.UseHttpsRedirection();
 // limiting permits. Runs first so that 401, 403 and 429 get CORS headers too.
 app.UseCors(CorsExtensions.FrontendPolicy);
 
+// Product images are public: files found in wwwroot are served here, before
+// authentication and without using rate limiting permits.
+app.UseStaticFiles();
+
 app.UseAuthentication();
 
 // Needs the authenticated user; runs before authorization so that requests
