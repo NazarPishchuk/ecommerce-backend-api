@@ -183,7 +183,7 @@ services:
       Email__Password: ${SMTP_PASSWORD:-}
       Email__FromEmail: ${SMTP_FROM_EMAIL:-noreply@example.test}
       Email__FromName: ${SMTP_FROM_NAME:-ECommerce}
-      Email__ApplicationUrl: ${PUBLIC_API_URL:-http://localhost:8080}
+      Email__StorefrontUrl: ${PUBLIC_STOREFRONT_URL:-http://localhost:5173}
     depends_on:
       sqlserver:
         condition: service_healthy

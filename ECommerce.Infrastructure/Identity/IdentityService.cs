@@ -1,4 +1,5 @@
-﻿using ECommerce.Application.Interfaces;
+﻿using ECommerce.Application.DTOs.Authentication;
+using ECommerce.Application.Interfaces;
 using ECommerce.Application.Results;
 using ECommerce.Domain.Constants;
 using Microsoft.AspNetCore.Identity;
@@ -301,6 +302,28 @@ public sealed class IdentityService(
         }
 
         return Result<string>.Success(user.Email!);
+    }
+
+    public async Task<Result<CurrentUserDto>> GetCurrentUserAsync(string userId)
+    {
+        var user = await userManager.FindByIdAsync(userId);
+
+        if (user is null)
+        {
+            return Result<CurrentUserDto>.Failure(new Error(
+                IdentityErrorCodes.UserNotFound,
+                ErrorType.NotFound,
+                "User was not found."));
+        }
+
+        var roles = await userManager.GetRolesAsync(user);
+
+        return Result<CurrentUserDto>.Success(new CurrentUserDto(
+            user.Id,
+            user.Email!,
+            user.FirstName,
+            user.LastName,
+            roles.ToArray()));
     }
 
     public async Task<Result<int>> GetTokenVersionAsync(string userId)

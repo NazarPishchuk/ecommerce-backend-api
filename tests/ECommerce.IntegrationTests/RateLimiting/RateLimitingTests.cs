@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using ECommerce.Application.Authentication;
 using ECommerce.Application.Authorization;
 using ECommerce.Application.DTOs.Authentication;
 using ECommerce.Application.DTOs.Orders.Customer;
@@ -26,7 +27,7 @@ namespace ECommerce.IntegrationTests.RateLimiting;
 /// </summary>
 public sealed class RateLimitingTests : IDisposable
 {
-    private const string AnyEndpoint = "/api/auth/confirm-email?userId=1&token=t";
+    private const string AnyEndpoint = "/api/auth/confirm-email";
     private const string Login = "/api/auth/login";
     private const string Register = "/api/auth/register";
     private const string Resend = "/api/auth/resend-confirmation-email";
@@ -44,11 +45,11 @@ public sealed class RateLimitingTests : IDisposable
     {
         var client = new Client(CreateApi(("Global", 2)));
 
-        Assert.Equal(HttpStatusCode.OK, await client.GetStatusAsync(AnyEndpoint));
-        Assert.Equal(HttpStatusCode.OK, await client.GetStatusAsync(AnyEndpoint));
+        Assert.Equal(HttpStatusCode.OK, await client.PostStatusAsync(AnyEndpoint));
+        Assert.Equal(HttpStatusCode.OK, await client.PostStatusAsync(AnyEndpoint));
 
         // A forwarded address from the client itself does not reset the limit.
-        var response = await client.SendAsync(HttpMethod.Get, AnyEndpoint, forwardedFor: Ip2);
+        var response = await client.SendAsync(HttpMethod.Post, AnyEndpoint, forwardedFor: Ip2);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
@@ -70,16 +71,16 @@ public sealed class RateLimitingTests : IDisposable
     {
         var client = new Client(CreateApi(("Global", 1)));
 
-        Assert.Equal(HttpStatusCode.OK, await client.GetStatusAsync(AnyEndpoint, user: "a"));
-        Assert.Equal(HttpStatusCode.TooManyRequests, await client.GetStatusAsync(AnyEndpoint, user: "a"));
+        Assert.Equal(HttpStatusCode.OK, await client.PostStatusAsync(AnyEndpoint, user: "a"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await client.PostStatusAsync(AnyEndpoint, user: "a"));
 
         // A user's limit follows the user to another address.
-        Assert.Equal(HttpStatusCode.TooManyRequests, await client.GetStatusAsync(AnyEndpoint, user: "a", ip: Ip2));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await client.PostStatusAsync(AnyEndpoint, user: "a", ip: Ip2));
 
-        Assert.Equal(HttpStatusCode.OK, await client.GetStatusAsync(AnyEndpoint, user: "b"));
-        Assert.Equal(HttpStatusCode.OK, await client.GetStatusAsync(AnyEndpoint));
-        Assert.Equal(HttpStatusCode.TooManyRequests, await client.GetStatusAsync(AnyEndpoint));
-        Assert.Equal(HttpStatusCode.OK, await client.GetStatusAsync(AnyEndpoint, ip: Ip2));
+        Assert.Equal(HttpStatusCode.OK, await client.PostStatusAsync(AnyEndpoint, user: "b"));
+        Assert.Equal(HttpStatusCode.OK, await client.PostStatusAsync(AnyEndpoint));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await client.PostStatusAsync(AnyEndpoint));
+        Assert.Equal(HttpStatusCode.OK, await client.PostStatusAsync(AnyEndpoint, ip: Ip2));
     }
 
     [Fact]
@@ -100,7 +101,7 @@ public sealed class RateLimitingTests : IDisposable
         Assert.Equal(HttpStatusCode.TooManyRequests, await client.PostStatusAsync(Resend));
 
         // The stricter policies leave the global limit available.
-        Assert.Equal(HttpStatusCode.OK, await client.GetStatusAsync(AnyEndpoint));
+        Assert.Equal(HttpStatusCode.OK, await client.PostStatusAsync(AnyEndpoint));
     }
 
     [Fact]
@@ -131,8 +132,8 @@ public sealed class RateLimitingTests : IDisposable
     {
         var client = new Client(CreateApi(("Global", 1)));
 
-        await client.GetStatusAsync(AnyEndpoint);
-        Assert.Equal(HttpStatusCode.TooManyRequests, await client.GetStatusAsync(AnyEndpoint));
+        await client.PostStatusAsync(AnyEndpoint);
+        Assert.Equal(HttpStatusCode.TooManyRequests, await client.PostStatusAsync(AnyEndpoint));
 
         for (var request = 1; request <= 3; request++)
         {
@@ -165,7 +166,10 @@ public sealed class RateLimitingTests : IDisposable
 
                 services.AddSingleton(ServiceStub.Create<IAuthService>(
                     (nameof(IAuthService.LoginAsync),
-                        Task.FromResult(Result<LoginResponse>.Success(new("token", DateTimeOffset.UnixEpoch)))),
+                        Task.FromResult(Result<AuthSession>.Success(new(
+                            new LoginResponse("token", DateTimeOffset.UnixEpoch),
+                            "refresh-token",
+                            DateTimeOffset.UnixEpoch)))),
                     (nameof(IAuthService.RegisterAsync),
                         Task.FromResult(Result<RegisterResponse>.Success(new("id")))),
                     (nameof(IAuthService.ResendEmailAsync), Task.FromResult(Result.Success())),
@@ -227,7 +231,9 @@ public sealed class RateLimitingTests : IDisposable
                     FirstName = "Test",
                     LastName = "User",
                     Email = "user@example.test",
-                    Password = "password"
+                    Password = "password",
+                    UserId = "1",
+                    Token = "t"
                 });
             }
 

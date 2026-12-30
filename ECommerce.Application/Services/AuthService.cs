@@ -1,4 +1,5 @@
-﻿using ECommerce.Application.Authorization;
+﻿using ECommerce.Application.Authentication;
+using ECommerce.Application.Authorization;
 using ECommerce.Application.DTOs.Authentication;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Results;
@@ -13,8 +14,17 @@ public sealed class AuthService(
                 IJwtTokenGenerator jwtTokenGenerator,
                 IUnitOfWork unitOfWork,
                 IOutboxWriter outboxWriter,
-                ICartRepository cartRepository) : IAuthService
+                ICartRepository cartRepository,
+                IRefreshTokenRepository refreshTokenRepository,
+                AuthSessionOptions sessionOptions,
+                TimeProvider timeProvider) : IAuthService
 {
+    /// <summary>
+    /// Browser tabs share the cookie and may refresh at the same time. Within
+    /// this time a replaced token is taken for such a tab, later for a stolen one.
+    /// </summary>
+    private static readonly TimeSpan ReuseGracePeriod = TimeSpan.FromSeconds(30);
+
     public async Task<Result<RegisterResponse>> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken)
     {
         var emailExists = await identityService.EmailExistsAsync(request.Email);
@@ -74,7 +84,10 @@ public sealed class AuthService(
             new RegisterResponse(userId));
     }
 
-    public async Task<Result<LoginResponse>> LoginAsync(LoginRequest request)
+    public async Task<Result<AuthSession>> LoginAsync(
+        LoginRequest request,
+        string? currentRefreshToken,
+        CancellationToken cancellationToken)
     {
         var userIdResult =
             await identityService.ValidateCredentialsAsync(
@@ -83,12 +96,119 @@ public sealed class AuthService(
 
         if (userIdResult.IsFailure)
         {
-            return Result<LoginResponse>.Failure(
+            return Result<AuthSession>.Failure(
                 userIdResult.Error!);
         }
 
-        return await GenerateAccessTokenAsync(
-            userIdResult.Value!);
+        var userId = userIdResult.Value!;
+
+        var accessResult = await GenerateAccessTokenAsync(userId);
+
+        if (accessResult.IsFailure)
+        {
+            return Result<AuthSession>.Failure(accessResult.Error!);
+        }
+
+        var now = timeProvider.GetUtcNow();
+
+        await refreshTokenRepository.DeleteExpiredSessionsAsync(
+            userId,
+            now,
+            cancellationToken);
+
+        await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
+
+        await RevokeSessionOfAsync(currentRefreshToken, now, cancellationToken);
+
+        var session = await IssueRefreshTokenAsync(
+            accessResult.Value!,
+            Guid.NewGuid(),
+            userId,
+            now + sessionOptions.Lifetime,
+            cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+
+        return Result<AuthSession>.Success(session);
+    }
+
+    public async Task<Result<AuthSession>> RefreshAsync(
+        string? refreshToken,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(refreshToken))
+        {
+            return InvalidRefreshToken();
+        }
+
+        var tokenHash = RefreshTokenSecret.Hash(refreshToken);
+        var now = timeProvider.GetUtcNow();
+
+        var token = await refreshTokenRepository.GetStateAsync(tokenHash, cancellationToken);
+
+        if (token is null || token.IsSessionRevoked || token.SessionExpiresAtUtc <= now)
+        {
+            return InvalidRefreshToken();
+        }
+
+        var accessResult = await GenerateAccessTokenAsync(token.UserId);
+
+        // Only possible if the user was deleted after the token was read.
+        if (accessResult.IsFailure)
+        {
+            return InvalidRefreshToken();
+        }
+
+        await using var transaction = await unitOfWork.BeginTransactionAsync(cancellationToken);
+
+        if (!await refreshTokenRepository.TryReplaceAsync(token.Id, now, cancellationToken))
+        {
+            // Read again: another request may have changed the token just now.
+            token = await refreshTokenRepository.GetStateAsync(tokenHash, cancellationToken);
+
+            if (token is null || token.IsSessionRevoked)
+            {
+                return InvalidRefreshToken();
+            }
+
+            if (now - token.ReplacedAtUtc > ReuseGracePeriod)
+            {
+                // Must be saved although the request fails, even if the
+                // client has already disconnected.
+                await refreshTokenRepository.RevokeSessionAsync(
+                    token.SessionId,
+                    now,
+                    CancellationToken.None);
+                await transaction.CommitAsync(CancellationToken.None);
+
+                return InvalidRefreshToken();
+            }
+        }
+
+        var session = await IssueRefreshTokenAsync(
+            accessResult.Value!,
+            token.SessionId,
+            token.UserId,
+            token.SessionExpiresAtUtc,
+            cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+
+        return Result<AuthSession>.Success(session);
+    }
+
+    public Task LogoutAsync(string? refreshToken)
+    {
+        // Not cancelled when the browser leaves the page during sign-out.
+        return RevokeSessionOfAsync(
+            refreshToken,
+            timeProvider.GetUtcNow(),
+            CancellationToken.None);
+    }
+
+    public Task<Result<CurrentUserDto>> GetCurrentUserAsync(string userId)
+    {
+        return identityService.GetCurrentUserAsync(userId);
     }
 
     public async Task<Result> ConfirmEmailAsync(string userId, string token)
@@ -155,5 +275,59 @@ public sealed class AuthService(
             tokenVersionResult.Value);
 
         return Result<LoginResponse>.Success(response);
+    }
+
+    private async Task RevokeSessionOfAsync(
+        string? refreshToken,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(refreshToken))
+        {
+            return;
+        }
+
+        var token = await refreshTokenRepository.GetStateAsync(
+            RefreshTokenSecret.Hash(refreshToken),
+            cancellationToken);
+
+        if (token is not null)
+        {
+            await refreshTokenRepository.RevokeSessionAsync(
+                token.SessionId,
+                now,
+                cancellationToken);
+        }
+    }
+
+    private async Task<AuthSession> IssueRefreshTokenAsync(
+        LoginResponse response,
+        Guid sessionId,
+        string userId,
+        DateTimeOffset sessionExpiresAtUtc,
+        CancellationToken cancellationToken)
+    {
+        var refreshToken = RefreshTokenSecret.Create();
+
+        refreshTokenRepository.Add(new RefreshToken
+        {
+            SessionId = sessionId,
+            UserId = userId,
+            TokenHash = RefreshTokenSecret.Hash(refreshToken),
+            SessionExpiresAtUtc = sessionExpiresAtUtc
+        });
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return new AuthSession(response, refreshToken, sessionExpiresAtUtc);
+    }
+
+    private static Result<AuthSession> InvalidRefreshToken()
+    {
+        return Result<AuthSession>.Failure(
+            new Error(
+                AuthErrorCodes.InvalidRefreshToken,
+                ErrorType.Unauthorized,
+                "The session is invalid or has expired. Please sign in again."));
     }
 }

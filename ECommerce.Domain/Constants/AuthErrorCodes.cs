@@ -8,4 +8,5 @@ public static class AuthErrorCodes
     public const string SignInNotAllowed = "Auth.SignInNotAllowed";
     public const string UserNotFound = "Auth.UserNotFound";
     public const string EmailAlreadyConfirmed = "Auth.EmailAlreadyConfirmed";
+    public const string InvalidRefreshToken = "Auth.InvalidRefreshToken";
 }

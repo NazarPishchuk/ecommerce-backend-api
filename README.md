@@ -60,10 +60,17 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 ### Identity and authentication
 
 - Registration creates the user, assigns the `Customer` role, creates the user's cart, and writes an email-confirmation outbox record — **in one database transaction**.
-- Email confirmation is required before sign-in (`RequireConfirmedEmail`); a resend endpoint is available.
+- Email confirmation is required before sign-in (`RequireConfirmedEmail`); a resend endpoint is available. The email links to the store, which confirms with a `POST`: mail scanners open links, so a `GET` changes nothing. Confirming again with a valid token succeeds.
 - Account lockout after 5 failed attempts for 15 minutes (ASP.NET Core Identity lockout).
 - JWT access tokens (HS256, 15 minutes by default) with issuer, audience and lifetime validation and zero clock skew.
 - **Server-side token revocation** through a `token_version` claim that is checked against the database on every authenticated request.
+- **Sessions with rotating refresh tokens.** Login also sets the cookie `refresh_token` (`HttpOnly`, `SameSite=Strict`, `Path=/api/auth`, `Secure` outside Development). The refresh token is never in a response body, and the database stores only its SHA-256 hash.
+  - A session ends 14 days after login (`Auth:Session:Lifetime`); refreshing does not extend it. A user's expired sessions are deleted at their next login.
+  - `POST /api/auth/refresh` replaces the token and returns the same body as login, with the user's current roles and token version. A store opening or a seller ban therefore does not end the session, only changes what it may do.
+  - Using a replaced token again revokes the whole session, because the token may be stolen. Within 30 seconds after the replacement it is taken for another browser tab and gets its own new token.
+  - An invalid, expired or revoked token gets `401 Auth.InvalidRefreshToken` and the cookie is cleared. After an unexpected error (`500`) the cookie stays, so a short outage signs nobody out.
+  - `POST /api/auth/logout` ends only the session of this browser. It does not change the token version, so other visitors of a shared demo account stay signed in; the access token already issued expires by itself. Signing in with another account ends the browser's previous session.
+  - The cookie needs the store and `/api` on one origin. CORS does not allow credentials.
 
 ### Authorization and roles
 
@@ -300,7 +307,7 @@ cd ecommerce-backend-api
 | `PAYMENT_INTERNAL_API_KEY` | Shared key for internal requests from the main API to PaymentService (at least 32 characters) |
 | `FAKE_PROVIDER_API_KEY` | Merchant key PaymentService sends to FakePaymentProvider's API for session creation and refunds (at least 32 characters) |
 
-Optional variables with defaults: `JWT_ISSUER`, `JWT_AUDIENCE`, `API_PORT`, `PAYMENT_PORT`, `FAKE_PAYMENT_PORT`, `MAILPIT_UI_PORT`, `RABBITMQ_UI_PORT`, `SEQ_UI_PORT`, `PUBLIC_API_URL`, `PUBLIC_FAKE_PAYMENT_URL`, `PUBLIC_STOREFRONT_URL` (where the payment page sends the customer back, default `http://localhost:5173`; must be an absolute http(s) URL), and the `SMTP_*` group (see [Email and Payment Simulation](#email-and-payment-simulation)).
+Optional variables with defaults: `JWT_ISSUER`, `JWT_AUDIENCE`, `API_PORT`, `PAYMENT_PORT`, `FAKE_PAYMENT_PORT`, `MAILPIT_UI_PORT`, `RABBITMQ_UI_PORT`, `SEQ_UI_PORT`, `PUBLIC_FAKE_PAYMENT_URL`, `PUBLIC_STOREFRONT_URL` (the store: the confirmation email links to it and the payment page sends the customer back to it, default `http://localhost:5173`; must be an absolute http(s) URL), and the `SMTP_*` group (see [Email and Payment Simulation](#email-and-payment-simulation)).
 
 Create your local `.env` from the template:
 
@@ -406,7 +413,7 @@ Rebuild after code changes with `docker compose up -d --build`.
 |---|---|
 | `Set … in .env` error from Compose | A required variable is missing or empty in `.env` |
 | `sqlserver` exits immediately | `SQLSERVER_SA_PASSWORD` does not meet SQL Server complexity rules (use the generator above) |
-| Port already allocated | Change the matching `*_PORT` variable; also update `PUBLIC_API_URL` / `PUBLIC_FAKE_PAYMENT_URL` if you change the API or provider port, because those URLs are used in emails and checkout links |
+| Port already allocated | Change the matching `*_PORT` variable; also update `PUBLIC_FAKE_PAYMENT_URL` if you change the provider port, because checkout links use it |
 | Services restart a few times on first start | They are waiting for SQL Server or RabbitMQ; `restart: unless-stopped` retries them |
 | `sqlserver` keeps restarting on an Apple Silicon Mac | Rosetta emulation is off — enable it in Docker Desktop (see Prerequisites) and run `docker compose up -d` again |
 | Changed a password after the first start | The SQL Server, RabbitMQ and Seq credentials are baked into their volumes on first run — use `docker compose down -v` to reinitialize |
@@ -543,7 +550,9 @@ A request that fails model validation (missing or invalid fields, malformed JSON
 |---|---|---|
 | **Auth** | `POST /api/auth/register` | public |
 | | `POST /api/auth/login` | public |
-| | `GET /api/auth/confirm-email?userId=&token=` | public |
+| | `POST /api/auth/refresh`, `POST /api/auth/logout` | refresh token cookie |
+| | `GET /api/auth/me` | authenticated |
+| | `POST /api/auth/confirm-email` | public |
 | | `POST /api/auth/resend-confirmation-email` | public |
 | **Categories** | `GET /api/categories`, `GET /api/categories/{id}` | public |
 | | `POST /api/categories`, `PUT /api/categories/{id}`, `DELETE /api/categories/{id}` | Admin |
@@ -583,11 +592,32 @@ A request that fails model validation (missing or invalid fields, malformed JSON
 Use [Main API Swagger UI](http://localhost:8080/swagger) to explore routes and try public requests. The current OpenAPI document does not declare a Bearer scheme, so Swagger UI has no JWT **Authorize** dialog. For protected operations, use a REST client such as Postman or Bruno with `Authorization: Bearer <accessToken>` from `POST /api/auth/login`. These links use the default Compose ports.
 
 1. **Administrator setup.** Sign in with the development administrator credentials from `.env` using `POST /api/auth/login`, then create a category with `POST /api/categories`.
-2. **Seller setup.** Register with `POST /api/auth/register`, confirm the email in [Mailpit](http://localhost:8025), then sign in. Create a profile with `POST /api/sellerprofiles`; replace the old Bearer token in your REST client with the returned `auth.accessToken` before calling seller-only routes such as `POST /api/products`.
+2. **Seller setup.** Register with `POST /api/auth/register`, confirm the email (see [below](#confirm-email-by-hand)), then sign in. Create a profile with `POST /api/sellerprofiles`; replace the old Bearer token in your REST client with the returned `auth.accessToken` before calling seller-only routes such as `POST /api/products`.
 3. **Customer checkout.** Register and confirm a customer account, then sign in. Browse `GET /api/products`, add an item with `POST /api/carts/items`, and create an order with `POST /api/orders`; the `201` response contains the new order and its `id`.
 4. **Payment.** Start payment with `POST /api/orders/{id}/pay`. Open the returned `paymentUrl` on FakePaymentProvider's browser checkout page and choose **Pay now**. The page then sends the browser to `<PUBLIC_STOREFRONT_URL>/orders/{id}`; without a running storefront that address does not load, but the payment is complete. To inspect the payment directly, call PaymentService's `GET /api/payments/{id}` from a REST client with `X-Internal-Api-Key` set to your `PAYMENT_INTERNAL_API_KEY`; allow time for the API to consume the payment event, then check its logs.
 5. **Seller order confirmation.** After the payment succeeds and the API has processed its event (`paymentStatus` is `Paid`), switch your REST client back to the seller JWT. Find the seller-order id with `GET /api/seller/orders`, then call `PATCH /api/seller/orders/{id}/confirm`. Confirming before the order is paid returns `409`.
 6. **Alternative scenarios.** Simulate a failed checkout and retry payment; reopen the `paymentUrl` of a finished payment and use **Retry sending result** to replay a webhook. PaymentService validates webhook signatures and handles identical replays without creating a second result.
+
+<a id="confirm-email-by-hand"></a>
+
+**Confirming an email without the storefront.** The link in the email opens the store, which does not exist yet. Until then, copy the values from the link into the request yourself:
+
+1. Open the email in [Mailpit](http://localhost:8025) and copy the link. It looks like `<PUBLIC_STOREFRONT_URL>/confirm-email?userId=…&token=…`.
+2. The token in the link is URL-encoded (`%2B`, `%2F`, `%3D`). Decode it first; the encoded form is rejected:
+
+   ```powershell
+   [uri]::UnescapeDataString('<token from the link>')
+   ```
+
+   ```bash
+   TOKEN='<token from the link>'; printf '%b\n' "${TOKEN//%/\\x}"
+   ```
+
+3. Send both values to `POST /api/auth/confirm-email`:
+
+   ```json
+   { "userId": "<userId from the link>", "token": "<decoded token>" }
+   ```
 
 ---
 
@@ -597,7 +627,7 @@ Use [Main API Swagger UI](http://localhost:8080/swagger) to explore routes and t
 
 ### Local email with Mailpit
 
-By default NotificationService sends to the `mailpit` container on the private Compose network (`SMTP_HOST=mailpit`, `SMTP_PORT=1025`, no authentication, no TLS). Open `http://localhost:8025` to read captured messages; they persist in the `mailpit_data` volume. The confirmation link is built from `PUBLIC_API_URL` (`<PUBLIC_API_URL>/api/auth/confirm-email?userId=…&token=…`), so it must be reachable from the browser you click it in.
+By default NotificationService sends to the `mailpit` container on the private Compose network (`SMTP_HOST=mailpit`, `SMTP_PORT=1025`, no authentication, no TLS). Open `http://localhost:8025` to read captured messages; they persist in the `mailpit_data` volume. The confirmation link is built from `PUBLIC_STOREFRONT_URL` (`<PUBLIC_STOREFRONT_URL>/confirm-email?userId=…&token=…`). Until the storefront exists, [confirm by hand](#confirm-email-by-hand).
 
 ### External SMTP (optional)
 
@@ -681,4 +711,4 @@ Planned:
 - Reconcile payments left `Pending` in PaymentService after their deadline, and refund late payments for cancelled orders.
 - Extend automated tests to authentication, catalog, cart and asynchronous messaging, and add end-to-end tests.
 - Add email notification types beyond account confirmation.
-- Evaluate refresh tokens and Redis caching when justified.
+- Evaluate Redis caching when justified.
