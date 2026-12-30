@@ -402,6 +402,7 @@ if (demoDataEnabled)
             "DemoData:Password is required when demo data is enabled.");
 
     builder.Services.AddScoped<DemoDataSeeder>();
+    builder.Services.AddScoped<DemoCatalogSeeder>();
 }
 
 builder.Services.AddScoped<PaymentEventHandler>();
@@ -475,6 +476,10 @@ if (demoDataEnabled)
 
     await scope.ServiceProvider
         .GetRequiredService<DemoDataSeeder>()
+        .SeedAsync();
+
+    await scope.ServiceProvider
+        .GetRequiredService<DemoCatalogSeeder>()
         .SeedAsync();
 }
 
