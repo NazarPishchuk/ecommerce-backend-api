@@ -500,7 +500,43 @@ Swagger UI is registered by the main API and PaymentService only when running in
 <details>
 <summary><strong>API route reference (main API)</strong></summary>
 
-Request and response bodies use camelCase JSON; enums are serialized as strings. Errors from the application layer have the shape `{ "code": "...", "type": "NotFound|Conflict|Validation|Unauthorized|Forbidden|Failure", "message": "..." }`.
+Request and response bodies use camelCase JSON; enums are serialized as strings.
+
+Errors are [ProblemDetails](https://www.rfc-editor.org/rfc/rfc9457) with the content type `application/problem+json`. A business error has a stable `code` for clients and a readable `detail`:
+
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Page must be 1 or greater.",
+  "traceId": "00-…",
+  "code": "Pagination.InvalidPage"
+}
+```
+
+A request that fails model validation (missing or invalid fields, malformed JSON) gets `400` with `errors` by field, and neither `code` nor `detail`:
+
+```json
+{
+  "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+  "title": "One or more validation errors occurred.",
+  "status": 400,
+  "errors": { "Page": ["The value 'abc' is not valid for Page."] },
+  "traceId": "00-…"
+}
+```
+
+| Error | Status | `code` | `detail` |
+|---|---|---|---|
+| Business error | `400`, `401`, `403`, `404`, `409`, `413`, `503` | yes | yes |
+| Unexpected business failure | `500` | yes | generic text |
+| Model validation | `400` | no, `errors` instead | no |
+| Rate limit exceeded | `429` with `Retry-After` | `RateLimit.Exceeded` | yes |
+| Missing, invalid or revoked token; missing role | `401`, `403` | no | no |
+| Unknown route, wrong method or content type | `404`, `405`, `415` | no | no |
+| Unhandled exception | `500` | no | generic text |
+
 
 | Area | Method and route | Access |
 |---|---|---|
@@ -606,7 +642,7 @@ PaymentService validates the signature and payload, applies the conditional stat
 - Only the main API exposes health endpoints (`/health/live` and `/health/ready`); PaymentService, FakePaymentProvider and NotificationService have none. There are no metrics or tracing.
 
 **Error handling and retries**
-- Application services return `Result` / `Error` values for expected outcomes; model validation uses `[ApiController]` automatic `400` responses.
+- Application services return `Result` / `Error` values for expected outcomes, which the API answers as ProblemDetails with a `code`; model validation uses `[ApiController]` automatic `400` responses with `errors` by field. See the API route reference under [Service Endpoints](#service-endpoints).
 - Behavior when a dependency is unavailable:
 
 | Situation | Behavior |
