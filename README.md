@@ -233,7 +233,7 @@ ecommerce-backend-api/
 │   └── Migrations/                      #   ECommerceDb migrations
 │
 ├── ECommerce.PaymentService/            # payments API + webhook + outbox (own DB, own migrations)
-├── ECommerce.FakePaymentProvider/       # simulated provider: sessions, Razor checkout page, webhook sender
+├── ECommerce.FakePaymentProvider/       # simulated provider: sessions, refunds, Razor checkout page, webhook sender (own DB, own migrations)
 ├── ECommerce.NotificationService/       # email consumer worker (own DB, own migrations)
 │
 └── tests/
@@ -250,7 +250,7 @@ ecommerce-backend-api/
 | `ECommerce.Contracts` | — | Event records and routing keys shared across processes |
 | `ECommerce.PaymentService` | Contracts | Independent service with its own data store |
 | `ECommerce.NotificationService` | Contracts | Independent worker with its own data store |
-| `ECommerce.FakePaymentProvider` | — | Self-contained simulator |
+| `ECommerce.FakePaymentProvider` | — | Self-contained simulator with its own data store |
 
 ---
 
@@ -347,7 +347,7 @@ Keep `.env` private. It is git-ignored; never commit it or paste its values into
 docker compose up -d --build
 ```
 
-The first run builds four .NET images and pulls the infrastructure images. SQL Server and RabbitMQ have health checks, and the API, PaymentService and NotificationService wait for them. Each .NET service applies its own EF Core migrations on startup (`Database__ApplyMigrationsOnStartup=true`) and retries while SQL Server is still initializing.
+The first run builds four .NET images and pulls the infrastructure images. SQL Server and RabbitMQ have health checks, and the .NET services wait for the ones they use. Each .NET service applies its own EF Core migrations on startup (`Database__ApplyMigrationsOnStartup=true`) and retries while SQL Server is still initializing.
 
 ### 6. Check container status
 
@@ -439,6 +439,7 @@ dotnet user-secrets set "FakePaymentProvider:WebhookSecret" "$WEBHOOK_SECRET"   
 dotnet user-secrets set "FakePaymentProvider:ApiKey" "$PROVIDER_KEY"                              --project ECommerce.PaymentService
 
 # FakePaymentProvider
+dotnet user-secrets set "ConnectionStrings:FakePaymentProviderDbConnectionString" "$SQL;Database=FakePaymentProviderDb" --project ECommerce.FakePaymentProvider
 dotnet user-secrets set "FakePaymentProvider:WebhookSecret" "$WEBHOOK_SECRET"                     --project ECommerce.FakePaymentProvider
 dotnet user-secrets set "FakePaymentProvider:MerchantApiKey" "$PROVIDER_KEY"                      --project ECommerce.FakePaymentProvider
 
@@ -565,7 +566,7 @@ Mailpit captures email by default for local development. To send real email, con
 
 6. Refunds are a server-to-server call (`POST /api/payments/{providerPaymentId}/refunds` with `{ refundId, amount, currency }`) that requires the merchant key `FAKE_PROVIDER_API_KEY` in `X-Internal-Api-Key`. The provider decides a refund at once and stores it as `Succeeded` or `Failed` (`Refund.PaymentNotSucceeded`, `Refund.CurrencyMismatch`, `Refund.ExceedsRefundableAmount` against its own record of succeeded refunds). A repeated request with the same refund id returns the stored refund; the same id with other parameters is `409 Refund.ParametersMismatch`. To simulate a business rejection, set `FakePaymentProvider__Refunds__DeclinedAmount` (disabled by default): a refund of exactly that amount is `Failed` with `Refund.Declined`.
 
-Sessions and refunds live **in memory** in the provider. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling). Restarting it loses open sessions and its refund records. PaymentService still holds the old `paymentUrl`, so an order whose session was lost stays `PaymentPending` until the expiry worker cancels it after the grace period. A refund requested after such a restart gets `404` from the provider, stays `Pending` in PaymentService and ends in the refund DLQ after its retries.
+Sessions and refunds are stored in the provider's own database (`FakePaymentProviderDb`), so they survive a restart. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling). A payment result is committed before its webhook is sent; if the provider stops in between, the result is kept but is reported only when *Retry Sending Result* is used. Amounts with more than two decimal places are rejected with `400`. Payments made with the earlier in-memory version are unknown to the provider: a refund of such a payment gets `404`, stays `Pending` in PaymentService and ends in the refund DLQ after its retries.
 
 ### Webhook handling and asynchronous notifications
 
@@ -578,12 +579,12 @@ PaymentService validates the signature and payload, applies the conditional stat
 ## 🛡️ Operational and Reliability Considerations
 
 **Containers and startup**
-- `compose.yml` defines eight services. SQL Server and RabbitMQ have health checks; the API waits for both (and for Seq and PaymentService to have started), PaymentService waits for both plus the provider, and NotificationService waits for both plus Mailpit.
+- `compose.yml` defines eight services. SQL Server and RabbitMQ have health checks; the API waits for both (and for Seq and PaymentService to have started), PaymentService waits for both plus the provider, the provider waits for SQL Server, and NotificationService waits for both plus Mailpit.
 - Every service uses `restart: unless-stopped`. Named volumes persist SQL Server, RabbitMQ, Seq and Mailpit data.
 - Application images are multi-stage builds; NotificationService runs on the lighter `runtime` image since it has no HTTP surface.
 
 **Migrations**
-- With `Database__ApplyMigrationsOnStartup=true` (set by Compose), the API, PaymentService and NotificationService each apply their own EF Core migrations at startup, retrying up to 12 times at 5-second intervals while SQL Server is starting.
+- With `Database__ApplyMigrationsOnStartup=true` (set by Compose), the API, PaymentService, FakePaymentProvider and NotificationService each apply their own EF Core migrations at startup, retrying up to 12 times at 5-second intervals while SQL Server is starting.
 - Role seeding runs as part of the API's migration step. The admin account is seeded afterwards, in the Development environment only.
 
 **Logging and observability**
@@ -620,7 +621,7 @@ The order flow is **create → pay → reconcile payment → seller confirmation
 - A payment whose session expired without any action, or whose provider session could not be opened before the deadline, stays `Pending` in PaymentService (no money was taken; the order is cancelled). There is no reconciliation job yet.
 - Deadlines are compared with each service's own clock; the grace period absorbs small clock differences between them.
 - An unexpected `payment.succeeded` (for example for a cancelled order) is dead-lettered for manual handling.
-- A refund command that exhausted its retries stays in `payments.refund-requests.dlq` with the refund `Pending` (amount reserved) and the seller order `RefundStatus = Pending`; it needs a manual redrive until a reconciliation worker exists. Redriving is safe: the refund id makes it idempotent. The same applies to dead-lettered refund outcomes in the API. If the provider lost its records (in-memory simulator restarted), such a refund cannot complete and needs manual handling.
+- A refund command that exhausted its retries stays in `payments.refund-requests.dlq` with the refund `Pending` (amount reserved) and the seller order `RefundStatus = Pending`; it needs a manual redrive until a reconciliation worker exists. Redriving is safe: the refund id makes it idempotent. The same applies to dead-lettered refund outcomes in the API. If the provider does not know the payment (made with its earlier in-memory version, or its database was deleted), such a refund cannot complete and needs manual handling.
 - A `Failed` refund (declined by the provider) leaves the seller order rejected with the money not returned; it needs manual handling. There is no manual refund endpoint.
 - Seller orders rejected before automatic refunds existed keep `RefundStatus = None`.
 
