@@ -24,7 +24,7 @@ public sealed class PaymentSessionStoreTests(FakeProviderDatabaseFixture fixture
         string currency,
         DateTimeOffset deadline) =>
         _db.UseStoreAsync(_clock, store =>
-            store.GetOrCreateAsync(paymentId, amount, currency, deadline, CancellationToken.None));
+            store.GetOrCreateAsync(paymentId, amount, currency, deadline, returnUrl: null, CancellationToken.None));
 
     [Fact]
     public async Task GetOrCreate_SameIdTwice_ReturnsTheSameSession()

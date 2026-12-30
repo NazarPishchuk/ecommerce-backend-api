@@ -1,8 +1,10 @@
 using ECommerce.IntegrationTests.Infrastructure;
+using ECommerce.PaymentService.Configuration;
 using ECommerce.PaymentService.Domain;
 using ECommerce.PaymentService.Persistence;
 using ECommerce.PaymentService.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using PaymentServiceImpl = ECommerce.PaymentService.Services.PaymentService;
 
@@ -56,7 +58,11 @@ public sealed class PaymentCreationTests : IAsyncLifetime
         DateTimeOffset? expiresAtUtc = null)
     {
         await using var db = CreateDbContext();
-        var service = new PaymentServiceImpl(db, _provider, _clock);
+        var service = new PaymentServiceImpl(
+            db,
+            _provider,
+            _clock,
+            Options.Create(new StorefrontOptions { BaseUrl = PaymentServiceFactory.StorefrontUrl }));
 
         return await service.CreatePaymentAsync(
             paymentId,

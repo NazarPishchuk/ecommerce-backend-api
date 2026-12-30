@@ -22,6 +22,7 @@ public class PaymentSessionService(
             dto.Amount,
             dto.Currency.ToUpperInvariant(),
             dto.ExpiresAtUtc,
+            dto.ReturnUrl,
             cancellationToken);
 
         if (creation.Session is null)
@@ -51,7 +52,8 @@ public class PaymentSessionService(
             session.Amount,
             session.Currency,
             session.Status,
-            session.ExpiresAtUtc);
+            session.ExpiresAtUtc,
+            session.ReturnUrl);
     }
 
     /// <summary>

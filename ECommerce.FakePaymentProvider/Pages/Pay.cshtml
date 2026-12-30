@@ -1,10 +1,35 @@
 ﻿@page "/pay/{id}"
 @model ECommerce.FakePaymentProvider.Pages.PayModel
+@using System.Globalization
 @using ECommerce.FakePaymentProvider.Entities
+@using ECommerce.FakePaymentProvider.Pages
 @addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
 
 @{
     Layout = null;
+
+    var session = Model.PaymentSession;
+
+    var amount = session.Amount.ToString("#,##0.00", CultureInfo.InvariantCulture);
+
+    var deadline = session.ExpiresAtUtc.UtcDateTime
+        .ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture);
+
+    var title = Model.State switch
+    {
+        PayPageState.Pending => "Complete your payment",
+        PayPageState.Succeeded => "Payment successful",
+        PayPageState.Failed => "Payment failed",
+        PayPageState.Expired => "Time to pay has run out",
+        _ => "The store has not received the result yet"
+    };
+
+    var timeLeft = Model.MinutesLeft switch
+    {
+        0 => "Less than 1 minute left to pay",
+        1 => "1 minute left to pay",
+        _ => $"{Model.MinutesLeft} minutes left to pay"
+    };
 }
 
 <!DOCTYPE html>
@@ -12,83 +37,168 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Test Payment</title>
+    <meta name="robots" content="noindex" />
+    <title>@title – Test payment</title>
+    @* An empty icon keeps the browser from requesting /favicon.ico, outside /pay. *@
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="~/pay/assets/pay.css" asp-append-version="true" />
 </head>
 <body>
-    <main>
-        <h1>Test Payment</h1>
+    <main class="card">
+        <p class="test-notice">
+            <span class="test-label">Test payment</span>
+            No real money is charged.
+        </p>
 
-        <p>FakePaymentProvider — no real money will be charged.</p>
-
-        <dl>
-            <dt>Session</dt>
-            <dd>@Model.PaymentSession.Id</dd>
-
-            <dt>Amount</dt>
-            <dd>
-                @Model.PaymentSession.Amount.ToString(
-                    "0.00",
-                    System.Globalization.CultureInfo.InvariantCulture)
-                @Model.PaymentSession.Currency
-            </dd>
-
-            <dt>Fake provider status</dt>
-            <dd>@Model.PaymentSession.Status</dd>
-
-            <dt>Pay before (UTC)</dt>
-            <dd>@Model.PaymentSession.ExpiresAtUtc.UtcDateTime.ToString("u")</dd>
-        </dl>
-
-        @if (Model.ErrorMessage is not null)
-        {
-            <p role="alert">@Model.ErrorMessage</p>
-        }
-
-        @if (Model.PaymentSession.Status == FakePaymentStatus.Pending)
-        {
-            <form method="post"
-                  asp-page="/Pay"
-                  asp-page-handler="Succeed"
-                  asp-route-id="@Model.PaymentSession.Id">
-                <button type="submit">
-                    Simulate Successful Payment
-                </button>
-            </form>
-
-            <form method="post"
-                  asp-page="/Pay"
-                  asp-page-handler="Fail"
-                  asp-route-id="@Model.PaymentSession.Id">
-                <button type="submit">
-                    Simulate Failed Payment
-                </button>
-            </form>
-        }
-        else
-        {
-            @if (Model.PaymentSession.Status == FakePaymentStatus.Succeeded)
+        <div class="heading">
+            @* Decorative: the heading says the same in words. *@
+            @switch (Model.State)
             {
-                <p>The payment simulation succeeded in the fake provider.</p>
-            }
-            else
-            {
-                <p>The payment simulation failed in the fake provider.</p>
+                case PayPageState.Succeeded:
+                    <svg class="status-icon status-succeeded" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                        <circle cx="12" cy="12" r="10" />
+                        <path d="M7.5 12.5l3 3 6-6.5" />
+                    </svg>
+                    break;
+
+                case PayPageState.Failed:
+                    <svg class="status-icon status-failed" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                        <circle cx="12" cy="12" r="10" />
+                        <path d="M8.5 8.5l7 7M15.5 8.5l-7 7" />
+                    </svg>
+                    break;
+
+                case PayPageState.Expired:
+                case PayPageState.NotDelivered:
+                    <svg class="status-icon status-waiting" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                        <circle cx="12" cy="12" r="10" />
+                        <path d="M12 6.5V12l3.5 2.5" />
+                    </svg>
+                    break;
             }
 
-            <p>
-                This is the provider's result. The payment status in
-                PaymentService and the order status are checked separately.
+            <h1>@title</h1>
+        </div>
+
+        @if (Model.HasConflict)
+        {
+            <p class="notice" role="alert">
+                This payment was already completed, so your last choice was not applied.
             </p>
-
-            <form method="post"
-                  asp-page="/Pay"
-                  asp-page-handler="RetryWebhook"
-                  asp-route-id="@Model.PaymentSession.Id">
-                <button type="submit">
-                    Retry Sending Result
-                </button>
-            </form>
         }
+
+        <p class="amount">
+            <span class="visually-hidden">Amount:</span>
+            @amount <span class="currency">@session.Currency</span>
+        </p>
+
+        @switch (Model.State)
+        {
+            case PayPageState.Pending:
+                <p class="time-left">@timeLeft</p>
+                <p class="deadline">
+                    Pay before <time datetime="@session.ExpiresAtUtc.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)">@deadline UTC</time>
+                </p>
+
+                <div class="actions">
+                    <form method="post"
+                          asp-page="/Pay"
+                          asp-page-handler="Succeed"
+                          asp-route-id="@session.Id">
+                        <button type="submit" class="button button-primary">
+                            Pay now
+                        </button>
+                    </form>
+
+                    <form method="post"
+                          asp-page="/Pay"
+                          asp-page-handler="Fail"
+                          asp-route-id="@session.Id">
+                        <button type="submit" class="button button-secondary">
+                            Simulate a failed payment
+                        </button>
+                    </form>
+
+                    @if (session.ReturnUrl is not null)
+                    {
+                        <a class="text-link" href="@session.ReturnUrl">Back to the order without paying</a>
+                    }
+                </div>
+                break;
+
+            case PayPageState.NotDelivered:
+                <p class="message" role="alert">
+                    @if (session.Status == FakePaymentStatus.Succeeded)
+                    {
+                        <text>Your payment went through and is saved here, but the store did not confirm receiving it. Send the result again. You will not pay twice.</text>
+                    }
+                    else
+                    {
+                        <text>The payment failed and this is saved here, but the store did not confirm receiving it. Send the result again.</text>
+                    }
+                </p>
+
+                <div class="actions">
+                    <form method="post"
+                          asp-page="/Pay"
+                          asp-page-handler="RetryWebhook"
+                          asp-route-id="@session.Id">
+                        <button type="submit" class="button button-primary">
+                            Retry sending result
+                        </button>
+                    </form>
+
+                    @if (session.ReturnUrl is not null)
+                    {
+                        <a class="text-link" href="@session.ReturnUrl">Back to the order</a>
+                    }
+                </div>
+                break;
+
+            case PayPageState.Expired:
+                <p class="message">
+                    No payment was made. The order page shows what you can do next.
+                </p>
+
+                @if (session.ReturnUrl is not null)
+                {
+                    <div class="actions">
+                        <a class="button button-primary" href="@session.ReturnUrl">Back to the order</a>
+                    </div>
+                }
+                break;
+
+            default:
+                <p class="message">
+                    @if (Model.State == PayPageState.Succeeded)
+                    {
+                        <text>The order page shows the payment as soon as the store has processed it.</text>
+                    }
+                    else
+                    {
+                        <text>No payment was made. The order page shows whether you can try again.</text>
+                    }
+                </p>
+
+                <div class="actions">
+                    @if (session.ReturnUrl is not null)
+                    {
+                        <a class="button button-primary" href="@session.ReturnUrl">Back to the order</a>
+                    }
+
+                    <form method="post"
+                          asp-page="/Pay"
+                          asp-page-handler="RetryWebhook"
+                          asp-route-id="@session.Id">
+                        <button type="submit" class="text-link">
+                            Retry sending result
+                        </button>
+                    </form>
+                </div>
+                break;
+        }
+
+        <p class="technical">Session @session.Id</p>
     </main>
 </body>
 </html>

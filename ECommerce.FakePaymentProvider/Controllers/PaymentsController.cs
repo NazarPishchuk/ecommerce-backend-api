@@ -1,11 +1,17 @@
 ﻿using ECommerce.FakePaymentProvider.DTOs;
 using ECommerce.FakePaymentProvider.Entities;
+using ECommerce.FakePaymentProvider.Security;
 using ECommerce.FakePaymentProvider.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ECommerce.FakePaymentProvider.Controllers;
 
+/// <summary>
+/// Server-to-server session API for the merchant. The customer only ever
+/// sees the checkout page of the created session.
+/// </summary>
 [ApiController]
+[RequireMerchantApiKey]
 [Route("api/payments")]
 public class PaymentsController(
     IPaymentSessionService paymentSessionService) : ControllerBase

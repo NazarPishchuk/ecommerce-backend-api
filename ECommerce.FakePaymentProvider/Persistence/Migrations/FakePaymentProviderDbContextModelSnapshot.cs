@@ -52,6 +52,10 @@ namespace ECommerce.FakePaymentProvider.Persistence.Migrations
                     b.Property<Guid>("PaymentId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ReturnUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
 

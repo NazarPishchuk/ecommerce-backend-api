@@ -11,9 +11,9 @@ using Microsoft.Extensions.Time.Testing;
 namespace ECommerce.IntegrationTests.Payments;
 
 /// <summary>
-/// The fake provider's refund API is server-to-server: it requires the
-/// merchant key and is idempotent by refund id. The customer-facing
-/// checkout page and session creation stay as they were.
+/// The fake provider's API is server-to-server: session creation and refunds
+/// require the merchant key, and refunds are idempotent by refund id. The
+/// customer-facing checkout page stays public.
 /// </summary>
 [Collection(SqlServerCollection.Name)]
 public sealed class ProviderRefundApiTests(FakeProviderDatabaseFixture fixture)
@@ -140,34 +140,64 @@ public sealed class ProviderRefundApiTests(FakeProviderDatabaseFixture fixture)
         Assert.Single(await fixture.Database.ReadRefundsAsync(session.Id));
     }
 
-    [Fact]
-    public async Task CheckoutPageAndSessionCreation_StayPublic()
+    [Theory]
+    [MemberData(nameof(InvalidKeys))]
+    public async Task SessionCreationWithoutTheMerchantKey_Is401_AndNothingIsStored(string[] apiKeys)
     {
-        using var client = CreateClient();
+        var paymentId = Guid.NewGuid();
+        using var client = CreateClient(apiKeys);
 
-        using var created = await client.PostAsJsonAsync("api/payments", new
+        using var response = await client.PostAsJsonAsync("api/payments", new
         {
-            paymentId = Guid.NewGuid(),
+            paymentId,
             amount = 10m,
             currency = "EUR",
             expiresAtUtc = _clock.GetUtcNow().AddMinutes(30)
         });
 
-        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        using var json = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
-        var sessionId = json.RootElement.GetProperty("providerPaymentId").GetString();
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(0, await fixture.Database.CountSessionsAsync(paymentId));
+    }
 
-        using var page = await client.GetAsync($"pay/{sessionId}");
+    [Theory]
+    [InlineData("/orders/1")]
+    [InlineData("javascript:alert(1)")]
+    public async Task SessionWithAnInvalidReturnUrl_Is400_AndIsNotStored(string returnUrl)
+    {
+        var paymentId = Guid.NewGuid();
+        using var client = CreateClient(PaymentServiceFactory.ProviderApiKey);
+
+        using var response = await client.PostAsJsonAsync("api/payments", new
+        {
+            paymentId,
+            amount = 10m,
+            currency = "EUR",
+            expiresAtUtc = _clock.GetUtcNow().AddMinutes(30),
+            returnUrl
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("ReturnUrl", await response.Content.ReadAsStringAsync());
+        Assert.Equal(0, await fixture.Database.CountSessionsAsync(paymentId));
+    }
+
+    [Fact]
+    public async Task CheckoutPage_StaysPublic()
+    {
+        var session = await CreateSessionAsync(FakePaymentStatus.Pending);
+        using var client = CreateClient();
+
+        using var page = await client.GetAsync($"pay/{session.Id}");
 
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
-        Assert.Contains(sessionId!, await page.Content.ReadAsStringAsync());
+        Assert.Contains(session.Id, await page.Content.ReadAsStringAsync());
     }
 
     [Fact]
     public async Task SessionAmountWithMoreThanTwoDecimals_Is400_AndIsNotStored()
     {
         var paymentId = Guid.NewGuid();
-        using var client = CreateClient();
+        using var client = CreateClient(PaymentServiceFactory.ProviderApiKey);
 
         using var response = await client.PostAsJsonAsync("api/payments", new
         {

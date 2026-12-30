@@ -9,7 +9,8 @@ public sealed class FakeProviderOptions
     /// <summary>
     /// Key the merchant (PaymentService) must send in
     /// <c>X-Internal-Api-Key</c> to call the provider's server-to-server
-    /// refund API. The customer-facing checkout page does not use it.
+    /// API (session creation and refunds). The customer-facing checkout page
+    /// does not use it.
     /// </summary>
     public string MerchantApiKey { get; set; } = string.Empty;
 

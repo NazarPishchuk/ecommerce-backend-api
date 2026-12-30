@@ -31,21 +31,32 @@ public class FakePaymentProvider(
         decimal amount,
         string currency,
         DateTimeOffset expiresAtUtc,
+        string returnUrl,
         CancellationToken cancellationToken = default)
     {
-        var request = new
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            "api/payments")
         {
-            PaymentId = paymentId,
-            Amount = amount,
-            Currency = currency,
-            ExpiresAtUtc = expiresAtUtc
+            Content = JsonContent.Create(
+                new
+                {
+                    PaymentId = paymentId,
+                    Amount = amount,
+                    Currency = currency,
+                    ExpiresAtUtc = expiresAtUtc,
+                    ReturnUrl = returnUrl
+                },
+                options: JsonOptions)
         };
 
-        using var response = await httpClient.PostAsJsonAsync(
-            "api/payments",
+        request.Headers.Add(ApiKeyHeader, options.Value.ApiKey);
+
+        using var response = await httpClient.SendAsync(
             request,
-            JsonOptions,
             cancellationToken);
+
+        ThrowIfApiKeyRejected(response);
 
         if (response.StatusCode == HttpStatusCode.Conflict)
         {
@@ -113,11 +124,7 @@ public class FakePaymentProvider(
             request,
             cancellationToken);
 
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-        {
-            throw new PaymentProviderProtocolException(
-                $"Payment provider rejected the merchant API key ({(int)response.StatusCode}).");
-        }
+        ThrowIfApiKeyRejected(response);
 
         if (response.StatusCode == HttpStatusCode.Conflict)
         {
@@ -209,6 +216,15 @@ public class FakePaymentProvider(
             default:
                 throw new PaymentProviderProtocolException(
                     $"Payment provider returned refund '{refundId}' without a valid final status.");
+        }
+    }
+
+    private static void ThrowIfApiKeyRejected(HttpResponseMessage response)
+    {
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            throw new PaymentProviderProtocolException(
+                $"Payment provider rejected the merchant API key ({(int)response.StatusCode}).");
         }
     }
 

@@ -115,6 +115,7 @@ SQL Server, RabbitMQ, Seq and Mailpit complete the Compose stack.
 
 - `POST /api/orders/{id}/pay` returns a provider checkout URL. The API generates the payment attempt id and stores it on the order (`Unpaid` → `PaymentPending`) **before** calling PaymentService, so a retry after a timeout repeats the same attempt instead of creating a second payment.
 - PaymentService creates payments idempotently by that id and never returns a payment with another id. If the provider session could not be stored, the next request recovers it. The provider (FakePaymentProvider) is idempotent by payment id as well.
+- After paying, the customer returns to `<PUBLIC_STOREFRONT_URL>/orders/{orderId}`. PaymentService builds this address from its own configuration (`Storefront:BaseUrl`), never from the browser or the API request, so it cannot be used as an open redirect. It carries no payment status: the storefront reads the status from the API.
 - HTTP answers never decide the financial state on their own. A timeout, a network error or an unexpected status returns `503` and keeps the order `PaymentPending`. Only a reliable terminal failure of the current attempt returns the order to `Unpaid`: a `payment.failed` event or PaymentService reporting the attempt as failed.
 - Payment outcomes travel back to the API as `payment.succeeded` / `payment.failed` events. They are applied only to the order's current attempt and only if amount and currency match. Stale failures are ignored, duplicates have no side effects, and an unexpected success is dead-lettered for manual handling.
 - `/pay` is refused once the reservation has expired, including retries of a pending attempt.
@@ -297,9 +298,9 @@ cd ecommerce-backend-api
 | `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | Development admin account (password must satisfy Identity's default policy) |
 | `PAYMENT_WEBHOOK_SECRET` | Shared HMAC secret between PaymentService and the provider |
 | `PAYMENT_INTERNAL_API_KEY` | Shared key for internal requests from the main API to PaymentService (at least 32 characters) |
-| `FAKE_PROVIDER_API_KEY` | Merchant key PaymentService sends to FakePaymentProvider's refund API (at least 32 characters) |
+| `FAKE_PROVIDER_API_KEY` | Merchant key PaymentService sends to FakePaymentProvider's API for session creation and refunds (at least 32 characters) |
 
-Optional variables with defaults: `JWT_ISSUER`, `JWT_AUDIENCE`, `API_PORT`, `PAYMENT_PORT`, `FAKE_PAYMENT_PORT`, `MAILPIT_UI_PORT`, `RABBITMQ_UI_PORT`, `SEQ_UI_PORT`, `PUBLIC_API_URL`, `PUBLIC_FAKE_PAYMENT_URL`, and the `SMTP_*` group (see [Email and Payment Simulation](#email-and-payment-simulation)).
+Optional variables with defaults: `JWT_ISSUER`, `JWT_AUDIENCE`, `API_PORT`, `PAYMENT_PORT`, `FAKE_PAYMENT_PORT`, `MAILPIT_UI_PORT`, `RABBITMQ_UI_PORT`, `SEQ_UI_PORT`, `PUBLIC_API_URL`, `PUBLIC_FAKE_PAYMENT_URL`, `PUBLIC_STOREFRONT_URL` (where the payment page sends the customer back, default `http://localhost:5173`; must be an absolute http(s) URL), and the `SMTP_*` group (see [Email and Payment Simulation](#email-and-payment-simulation)).
 
 Create your local `.env` from the template:
 
@@ -569,7 +570,7 @@ A request that fails model validation (missing or invalid fields, malformed JSON
 
 **PaymentService:** `POST /api/payments`, `GET /api/payments/{id}` and `GET /api/payments/{id}/refunds/{refundId}` require `X-Internal-Api-Key` with `PAYMENT_INTERNAL_API_KEY`. `POST /api/payments/webhook` uses the provider's HMAC signature instead.
 
-**FakePaymentProvider:** `POST /api/payments/{providerPaymentId}/refunds` requires `X-Internal-Api-Key` with `FAKE_PROVIDER_API_KEY`. Session creation (`POST /api/payments`) and the checkout page `/pay/{sessionId}` do not use it.
+**FakePaymentProvider:** `POST /api/payments` (session creation) and `POST /api/payments/{providerPaymentId}/refunds` require `X-Internal-Api-Key` with `FAKE_PROVIDER_API_KEY`. The checkout page `/pay/{sessionId}` is public.
 
 </details>
 
@@ -584,9 +585,9 @@ Use [Main API Swagger UI](http://localhost:8080/swagger) to explore routes and t
 1. **Administrator setup.** Sign in with the development administrator credentials from `.env` using `POST /api/auth/login`, then create a category with `POST /api/categories`.
 2. **Seller setup.** Register with `POST /api/auth/register`, confirm the email in [Mailpit](http://localhost:8025), then sign in. Create a profile with `POST /api/sellerprofiles`; replace the old Bearer token in your REST client with the returned `auth.accessToken` before calling seller-only routes such as `POST /api/products`.
 3. **Customer checkout.** Register and confirm a customer account, then sign in. Browse `GET /api/products`, add an item with `POST /api/carts/items`, and create an order with `POST /api/orders`; the `201` response contains the new order and its `id`.
-4. **Payment.** Start payment with `POST /api/orders/{id}/pay`. Open the returned `paymentUrl` on FakePaymentProvider's browser checkout page and choose **Simulate Successful Payment**. To inspect the payment directly, call PaymentService's `GET /api/payments/{id}` from a REST client with `X-Internal-Api-Key` set to your `PAYMENT_INTERNAL_API_KEY`; allow time for the API to consume the payment event, then check its logs.
+4. **Payment.** Start payment with `POST /api/orders/{id}/pay`. Open the returned `paymentUrl` on FakePaymentProvider's browser checkout page and choose **Pay now**. The page then sends the browser to `<PUBLIC_STOREFRONT_URL>/orders/{id}`; without a running storefront that address does not load, but the payment is complete. To inspect the payment directly, call PaymentService's `GET /api/payments/{id}` from a REST client with `X-Internal-Api-Key` set to your `PAYMENT_INTERNAL_API_KEY`; allow time for the API to consume the payment event, then check its logs.
 5. **Seller order confirmation.** After the payment succeeds and the API has processed its event (`paymentStatus` is `Paid`), switch your REST client back to the seller JWT. Find the seller-order id with `GET /api/seller/orders`, then call `PATCH /api/seller/orders/{id}/confirm`. Confirming before the order is paid returns `409`.
-6. **Alternative scenarios.** Simulate a failed checkout and retry payment; use **Retry Sending Result** on the provider page to replay a webhook. PaymentService validates webhook signatures and handles identical replays without creating a second result.
+6. **Alternative scenarios.** Simulate a failed checkout and retry payment; reopen the `paymentUrl` of a finished payment and use **Retry sending result** to replay a webhook. PaymentService validates webhook signatures and handles identical replays without creating a second result.
 
 ---
 
@@ -606,15 +607,15 @@ Mailpit captures email by default for local development. To send real email, con
 
 `FakePaymentProvider` plays the role of a hosted payment page:
 
-1. PaymentService asks it for a session (`POST /api/payments` on the provider); it returns a `providerPaymentId` and a `paymentUrl` built from `PUBLIC_FAKE_PAYMENT_URL`.
-2. The checkout page at `/pay/{sessionId}` offers *Simulate Successful Payment* and *Simulate Failed Payment*. Once a session has a result, it offers *Retry Sending Result*.
+1. PaymentService asks it for a session (`POST /api/payments` on the provider, with the merchant key `FAKE_PROVIDER_API_KEY` in `X-Internal-Api-Key`); it returns a `providerPaymentId` and a `paymentUrl` built from `PUBLIC_FAKE_PAYMENT_URL`. The request may carry a `returnUrl`: an absolute http(s) URL, otherwise `400`. It is stored when the session is created; a repeated request never changes it and never fails because of it.
+2. The checkout page at `/pay/{sessionId}` is marked as a test payment and has no card fields. It shows the amount and the time left (calculated when the page loads) and offers *Pay now*, *Simulate a failed payment* and *Back to the order without paying*, which changes nothing. A finished or expired session shows its result and a link back to the order; a finished one also offers *Retry sending result*. The page needs no JavaScript, and everything it loads is under `/pay/*`, so a reverse proxy has to expose only that prefix.
 3. Completing a session sends a webhook to PaymentService carrying `providerPaymentId`, `paymentId`, `status` (`Succeeded` or `Failed`) and `paidAt` (success only), signed with HMAC-SHA256 using `PAYMENT_WEBHOOK_SECRET`.
-4. If delivery fails, the page reports it and the result can be re-sent; the session keeps a single final result and rejects a contradicting one with `409`.
-5. Every session carries the order's deadline (shown on the page). Paying at or after it marks the session `Failed` and sends a `Failed` webhook; requests for a new session after the deadline get `409 Session.Expired`.
+4. Once the webhook is delivered, the browser is redirected to the `returnUrl` (without one, the page shows the result). If delivery fails, the page stays open, reports it and the result can be re-sent; the session keeps a single final result and rejects a contradicting one with `409`.
+5. Every session carries the order's deadline (shown on the page). After it the page shows the session as expired and offers no payment. Paying at or after it from a page that was still open marks the session `Failed` and sends a `Failed` webhook; requests for a new session after the deadline get `409 Session.Expired`.
 
 6. Refunds are a server-to-server call (`POST /api/payments/{providerPaymentId}/refunds` with `{ refundId, amount, currency }`) that requires the merchant key `FAKE_PROVIDER_API_KEY` in `X-Internal-Api-Key`. The provider decides a refund at once and stores it as `Succeeded` or `Failed` (`Refund.PaymentNotSucceeded`, `Refund.CurrencyMismatch`, `Refund.ExceedsRefundableAmount` against its own record of succeeded refunds). A repeated request with the same refund id returns the stored refund; the same id with other parameters is `409 Refund.ParametersMismatch`. To simulate a business rejection, set `FakePaymentProvider__Refunds__DeclinedAmount` (disabled by default): a refund of exactly that amount is `Failed` with `Refund.Declined`.
 
-Sessions and refunds are stored in the provider's own database (`FakePaymentProviderDb`), so they survive a restart. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling). A payment result is committed before its webhook is sent; if the provider stops in between, the result is kept but is reported only when *Retry Sending Result* is used. Amounts with more than two decimal places are rejected with `400`. Payments made with the earlier in-memory version are unknown to the provider: a refund of such a payment gets `404`, stays `Pending` in PaymentService and ends in the refund DLQ after its retries.
+Sessions and refunds are stored in the provider's own database (`FakePaymentProviderDb`), so they survive a restart. This is a simulator, not a payment gateway: it demonstrates the integration shape (session creation, signed callbacks, idempotent handling). A payment result is committed before its webhook is sent; if the provider stops in between, the result is kept but is reported only when *Retry sending result* is used. Amounts with more than two decimal places are rejected with `400`. Payments made with the earlier in-memory version are unknown to the provider: a refund of such a payment gets `404`, stays `Pending` in PaymentService and ends in the refund DLQ after its retries.
 
 ### Webhook handling and asynchronous notifications
 

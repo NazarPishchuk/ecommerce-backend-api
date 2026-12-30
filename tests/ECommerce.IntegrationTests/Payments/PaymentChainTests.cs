@@ -1,4 +1,6 @@
+using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ECommerce.Application.Interfaces;
 using ECommerce.Application.Payments;
 using ECommerce.Contracts.Messaging;
@@ -10,6 +12,8 @@ using ECommerce.IntegrationTests.Infrastructure;
 using ECommerce.PaymentService.Configuration;
 using ECommerce.PaymentService.Domain;
 using ECommerce.PaymentService.Persistence;
+using ECommerce.PaymentService.Providers;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -49,10 +53,7 @@ public sealed class PaymentChainTests(SqlServerFixture sqlServer) : IAsyncLifeti
 
         _payments = new PaymentServiceFactory(
             sqlServer.CreateConnectionString("PaymentChainPayments"),
-            new ProviderClient(
-                _provider.CreateClient(),
-                Options.Create(new FakePaymentProviderOptions { ApiKey = PaymentServiceFactory.ProviderApiKey }),
-                NullLogger<ProviderClient>.Instance),
+            CreateProviderClient(),
             _paymentClock);
 
         await _payments.MigrateAsync();
@@ -68,6 +69,12 @@ public sealed class PaymentChainTests(SqlServerFixture sqlServer) : IAsyncLifeti
         await _payments.DisposeAsync();
         await _provider.DisposeAsync();
     }
+
+    private ProviderClient CreateProviderClient() =>
+        new(
+            _provider.CreateClient(),
+            Options.Create(new FakePaymentProviderOptions { ApiKey = PaymentServiceFactory.ProviderApiKey }),
+            NullLogger<ProviderClient>.Instance);
 
     private PaymentServiceClient CreateGatewayClient() =>
         new(_payments.CreateInternalClient(), NullLogger<PaymentServiceClient>.Instance);
@@ -112,6 +119,88 @@ public sealed class PaymentChainTests(SqlServerFixture sqlServer) : IAsyncLifeti
     private Task<SessionCompletionResult> CompleteAsync(string sessionId, bool succeeded) =>
         _provider.UseSessionsAsync(sessions =>
             sessions.CompleteSessionAsync(sessionId, succeeded, CancellationToken.None));
+
+    /// <summary>Opens the checkout page and submits one of its forms, like a browser.</summary>
+    private async Task<HttpResponseMessage> SubmitCheckoutAsync(string sessionId, string handler)
+    {
+        using var browser = _provider.CreateClient(
+            new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        var page = await browser.GetStringAsync($"pay/{sessionId}");
+        var token = Regex.Match(page, "name=\"__RequestVerificationToken\"[^>]*value=\"([^\"]+)\"");
+        Assert.True(token.Success, page);
+
+        return await browser.PostAsync(
+            $"pay/{sessionId}?handler={handler}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token.Groups[1].Value
+            }));
+    }
+
+    private static string OrderUrl(int orderId) =>
+        $"{PaymentServiceFactory.StorefrontUrl}/orders/{orderId}";
+
+    [Fact]
+    public async Task Pay_StoresTheReturnUrlOfTheOrder_AndRepeatedRequestsKeepIt()
+    {
+        var (shop, orderId, _) = await CreateOrderAsync();
+
+        var first = await _api.PayAsync(orderId, shop.CustomerId);
+        var repeat = await _api.PayAsync(orderId, shop.CustomerId);
+
+        Assert.True(first.IsSuccess, first.Error?.Code);
+        Assert.Equal(first.Value!.PaymentUrl, repeat.Value!.PaymentUrl);
+        var payment = await ReadPaymentAsync(first.Value.PaymentId);
+        var sessionId = payment.ProviderPaymentId!;
+        Assert.Equal(OrderUrl(orderId), (await _provider.Database.ReadSessionAsync(sessionId)).ReturnUrl);
+
+        // Repeated at the provider itself, another return URL is neither a
+        // mismatch nor stored.
+        var existing = await CreateProviderClient().CreatePaymentAsync(
+            payment.Id,
+            payment.Amount,
+            payment.Currency,
+            payment.ExpiresAtUtc,
+            "http://elsewhere.test/");
+
+        Assert.Equal(sessionId, Assert.IsType<PaymentProviderResult.SessionCreated>(existing).ProviderPaymentId);
+        Assert.Equal(OrderUrl(orderId), (await _provider.Database.ReadSessionAsync(sessionId)).ReturnUrl);
+    }
+
+    [Theory]
+    [InlineData("Succeed", PaymentStatus.Succeeded)]
+    [InlineData("Fail", PaymentStatus.Failed)]
+    public async Task Checkout_DeliveredResult_RedirectsToTheOrder(string handler, PaymentStatus expected)
+    {
+        var (shop, orderId, _) = await CreateOrderAsync();
+        var pay = await _api.PayAsync(orderId, shop.CustomerId);
+        var payment = await ReadPaymentAsync(pay.Value!.PaymentId);
+
+        using var response = await SubmitCheckoutAsync(payment.ProviderPaymentId!, handler);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(OrderUrl(orderId), response.Headers.Location?.OriginalString);
+        Assert.Equal(expected, (await ReadPaymentAsync(payment.Id)).Status);
+    }
+
+    [Fact]
+    public async Task Checkout_UndeliveredWebhook_StaysOnThePageWithRetryAndALinkBack()
+    {
+        var (shop, orderId, _) = await CreateOrderAsync();
+        var pay = await _api.PayAsync(orderId, shop.CustomerId);
+        var payment = await ReadPaymentAsync(pay.Value!.PaymentId);
+        _webhookFaults.FailNext(1);
+
+        using var response = await SubmitCheckoutAsync(payment.ProviderPaymentId!, "Succeed");
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+        var page = await response.Content.ReadAsStringAsync();
+        Assert.Contains("handler=RetryWebhook", page);
+        Assert.Contains($"href=\"{OrderUrl(orderId)}\"", page);
+        Assert.Equal(PaymentStatus.Pending, (await ReadPaymentAsync(payment.Id)).Status);
+    }
 
     [Fact]
     public async Task Pay_UsesTheOrderDeadlineInAllThreeServices()
