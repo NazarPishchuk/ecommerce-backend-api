@@ -13,5 +13,6 @@ public class GetProductListDto
     public StockStatus StockStatus { get; set; }
 
     public string CategoryName { get; set; } = null!;
+    public int SellerProfileId { get; set; }
     public string StoreName { get; set; } = null!;
 }

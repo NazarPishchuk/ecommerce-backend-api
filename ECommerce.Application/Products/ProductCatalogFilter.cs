@@ -17,6 +17,7 @@ public enum ProductSort
 public sealed record ProductCatalogFilter(
     string? Search,
     int? CategoryId,
+    int? SellerProfileId,
     decimal? MinPrice,
     decimal? MaxPrice,
     bool? InStock,

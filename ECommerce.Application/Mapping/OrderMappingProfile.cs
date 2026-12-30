@@ -16,7 +16,11 @@ public class OrderMappingProfile : Profile
 
         CreateMap<SellerOrder, GetSellerOrderDto>();
 
-        CreateMap<OrderItem, GetOrderItemDto>();
+        // The image is the product's current one; queries must load the product.
+        CreateMap<OrderItem, GetOrderItemDto>()
+            .ForMember(
+                dest => dest.ImageUrl,
+                opt => opt.MapFrom(src => src.Product.ImageUrl));
 
         CreateMap<SellerOrder, GetSellerOrderListDto>()
             .ForMember(

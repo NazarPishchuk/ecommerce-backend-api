@@ -12,6 +12,12 @@ public class GetCartItemDto
 
     public string? ImageUrl { get; set; }
 
+    /// <summary>The product's seller; null when it no longer has one.</summary>
+    public int? SellerProfileId { get; set; }
+
+    /// <summary>The seller's store name; null when the product no longer has a seller.</summary>
+    public string? StoreName { get; set; }
+
     public decimal Price { get; set; } //selecrt from np
 
     public int Quantity { get; set; } //auto

@@ -37,6 +37,9 @@ public class ProductRepository(
         if (filter.CategoryId is { } categoryId)
             query = query.Where(x => x.CategoryId == categoryId);
 
+        if (filter.SellerProfileId is { } sellerProfileId)
+            query = query.Where(x => x.SellerProfileId == sellerProfileId);
+
         if (filter.MinPrice is { } minPrice)
             query = query.Where(x => x.Price >= minPrice);
 

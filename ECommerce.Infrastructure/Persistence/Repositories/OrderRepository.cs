@@ -28,6 +28,7 @@ public class OrderRepository(
             .AsNoTracking()
             .Include(x => x.SellerOrders)
                 .ThenInclude(x => x.OrderItems)
+                    .ThenInclude(x => x.Product)
             .FirstOrDefaultAsync(
             x => x.Id == id && x.UserId == userId,
             cancellationToken);
@@ -289,6 +290,7 @@ public class OrderRepository(
             .AsNoTracking()
             .Include(x => x.Order)
             .Include(x => x.OrderItems)
+                .ThenInclude(x => x.Product)
             .Where(IsVisibleToSeller)
             .FirstOrDefaultAsync(
                 x =>
@@ -392,6 +394,7 @@ public class OrderRepository(
             .AsNoTracking()
             .Include(x => x.SellerOrders)
                 .ThenInclude(x => x.OrderItems)
+                    .ThenInclude(x => x.Product)
             .FirstOrDefaultAsync(
                 x => x.Id == id,
                 cancellationToken);

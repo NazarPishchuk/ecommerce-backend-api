@@ -1,11 +1,12 @@
 using System.Net;
+using System.Text.Json;
 using ECommerce.Application.Authorization;
 using ECommerce.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 
 namespace ECommerce.IntegrationTests.Carts;
 
-/// <summary>Ownership of cart items and validation of cart requests over HTTP.</summary>
+/// <summary>The cart view, ownership of cart items and validation of cart requests over HTTP.</summary>
 public sealed class CartHttpTests(SqlServerFixture sqlServer)
     : ApiIntegrationTest(sqlServer)
 {
@@ -25,6 +26,35 @@ public sealed class CartHttpTests(SqlServerFixture sqlServer)
 
             return (item.Id, item.Quantity);
         });
+
+    [Fact]
+    public async Task Cart_ReturnsTheStoreOfEachItem()
+    {
+        var shop = await Host.SeedShopAsync();
+        var other = await Host.SeedCatalogAsync([new("Desk Lamp", 12.50m)]);
+        var shopStore = await Host.QueryAsync(db => db.Products
+            .Where(product => product.Id == shop.ProductId)
+            .Select(product => new { product.SellerProfile!.Id, product.SellerProfile.StoreName })
+            .SingleAsync());
+        var client = CreateClient(shop.CustomerId);
+
+        var added = await client.PostAsync(
+            "/api/carts/items",
+            ApiClientExtensions.Json($$"""{"productId":{{other.ProductIds[0]}},"quantity":1}"""));
+        Assert.True(added.IsSuccessStatusCode);
+
+        var response = await client.GetAsync("/api/carts");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var stores = json.RootElement.GetProperty("items").EnumerateArray().ToDictionary(
+            item => item.GetProperty("productId").GetInt32(),
+            item => (item.GetProperty("sellerProfileId").GetInt32(), item.GetProperty("storeName").GetString()));
+
+        Assert.Equal(2, stores.Count);
+        Assert.Equal((shopStore.Id, shopStore.StoreName), stores[shop.ProductId]);
+        Assert.Equal((other.SellerProfileId, other.StoreName), stores[other.ProductIds[0]]);
+    }
 
     [Theory]
     [InlineData("PATCH", "/increment")]

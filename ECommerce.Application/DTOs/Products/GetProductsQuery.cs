@@ -11,6 +11,7 @@ public class GetProductsQuery
     public int? PageSize { get; set; }
     public string? Search { get; set; }
     public int? CategoryId { get; set; }
+    public int? SellerProfileId { get; set; }
     public decimal? MinPrice { get; set; }
     public decimal? MaxPrice { get; set; }
     public bool? InStock { get; set; }
